@@ -390,3 +390,6 @@ class CheckAccessView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+#crud operacional access -record - error 404
