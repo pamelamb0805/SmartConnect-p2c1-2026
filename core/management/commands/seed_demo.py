@@ -1,3 +1,4 @@
+
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -43,7 +44,6 @@ class Command(BaseCommand):
                     "phone": f"+5699000{numero:04d}",
                 },
             )
-
             personas.append(persona)
 
         self.stdout.write(self.style.SUCCESS("PERSONA: 100 comprobadas."))
@@ -61,7 +61,6 @@ class Command(BaseCommand):
                     "status": "ACTIVO" if numero % 10 else "INACTIVO",
                 },
             )
-
             terrenos.append(terreno)
 
         self.stdout.write(self.style.SUCCESS("TERRENO: 100 comprobados."))
@@ -85,7 +84,6 @@ class Command(BaseCommand):
                     "status": "ACTIVO" if numero % 10 else "INACTIVO",
                 },
             )
-
             viviendas.append(vivienda)
 
         self.stdout.write(self.style.SUCCESS("VIVIENDA: 100 comprobadas."))
@@ -108,47 +106,11 @@ class Command(BaseCommand):
                     "status": "ACTIVO" if numero % 10 else "INACTIVO",
                 },
             )
-
             puntos.append(punto)
 
         self.stdout.write(
             self.style.SUCCESS("PUNTO_ACCESO: 100 comprobados.")
         )
-        # =====================================================
-        # ESCENARIOS DE PRUEBA
-        # =====================================================
-
-        residente = personas[0]
-        trabajador = personas[1]
-        persona_sin_permiso = personas[2]
-
-        terreno_prueba = terrenos[0]
-        vivienda_prueba = viviendas[0]
-
-        # Residente: autorizado mediante su vivienda.
-        asignacion_residente = asignaciones[0]
-        asignacion_residente.role = roles[1]
-        asignacion_residente.terrain = None
-        asignacion_residente.dwelling = vivienda_prueba
-        asignacion_residente.start_date = hoy - timedelta(days=30)
-        asignacion_residente.end_date = None
-        asignacion_residente.status = PersonRole.Status.ACTIVE
-        asignacion_residente.full_clean()
-        asignacion_residente.save()
-
-        # Trabajador: autorizado directamente por el terreno.
-        asignacion_trabajador = asignaciones[1]
-        asignacion_trabajador.role = roles[0]
-        asignacion_trabajador.terrain = terreno_prueba
-        asignacion_trabajador.dwelling = None
-        asignacion_trabajador.start_date = hoy - timedelta(days=30)
-        asignacion_trabajador.end_date = None
-        asignacion_trabajador.status = PersonRole.Status.ACTIVE
-        asignacion_trabajador.full_clean()
-        asignacion_trabajador.save()
-
-        # Tercera persona: mantiene su asignación al terreno 3.
-        # No tiene autorización para ingresar al terreno 1.
 
         # =====================================================
         # 5. ROL: 100 registros
@@ -176,7 +138,6 @@ class Command(BaseCommand):
                     ),
                 },
             )
-
             roles.append(rol)
 
         self.stdout.write(self.style.SUCCESS("ROL: 100 comprobados."))
@@ -223,12 +184,46 @@ class Command(BaseCommand):
                     "status": estado,
                 },
             )
-
             asignaciones.append(asignacion)
 
         self.stdout.write(
             self.style.SUCCESS("PERSONA_ROL: 100 comprobadas.")
         )
+
+        # =====================================================
+        # ESCENARIOS DE PRUEBA
+        # =====================================================
+        residente = personas[0]
+        trabajador = personas[1]
+        persona_sin_permiso = personas[2]
+
+        terreno_prueba = terrenos[0]
+        vivienda_prueba = viviendas[0]
+
+        # Residente: autorizado mediante su vivienda.
+        asignacion_residente = asignaciones[0]
+        asignacion_residente.role = roles[1]
+        asignacion_residente.terrain = None
+        asignacion_residente.dwelling = vivienda_prueba
+        asignacion_residente.start_date = hoy - timedelta(days=30)
+        asignacion_residente.end_date = None
+        asignacion_residente.status = PersonRole.Status.ACTIVE
+        asignacion_residente.full_clean()
+        asignacion_residente.save()
+
+        # Trabajador: autorizado directamente por el terreno.
+        asignacion_trabajador = asignaciones[1]
+        asignacion_trabajador.role = roles[0]
+        asignacion_trabajador.terrain = terreno_prueba
+        asignacion_trabajador.dwelling = None
+        asignacion_trabajador.start_date = hoy - timedelta(days=30)
+        asignacion_trabajador.end_date = None
+        asignacion_trabajador.status = PersonRole.Status.ACTIVE
+        asignacion_trabajador.full_clean()
+        asignacion_trabajador.save()
+
+        # La tercera persona conserva su asignación al terreno 3.
+        # No está autorizada para ingresar al terreno 1.
 
         # =====================================================
         # 7. CREDENCIAL: 100 registros
@@ -255,7 +250,6 @@ class Command(BaseCommand):
                     "status": estado,
                 },
             )
-
             credenciales.append(credencial)
 
         self.stdout.write(
@@ -269,12 +263,10 @@ class Command(BaseCommand):
                 "RFID-DEMO-0002",
                 "RFID-DEMO-0003",
             ]
-        ).update(
-            status=Credential.Status.ACTIVE
-        )
+        ).update(status=Credential.Status.ACTIVE)
 
         # =====================================================
-        # 8. USUARIOS DE PRUEBA (NO SON TABLA DEL MODELO E-R)
+        # 8. USUARIOS DE PRUEBA
         # =====================================================
         usuarios_demo = [
             {
@@ -306,9 +298,7 @@ class Command(BaseCommand):
 
             usuario.set_password("SmartConnectDemo2026!")
             usuario.is_active = True
-            usuario.save(
-                update_fields=["password", "is_active"]
-            )
+            usuario.save(update_fields=["password", "is_active"])
 
             persona = datos["person"]
 
@@ -337,20 +327,11 @@ class Command(BaseCommand):
             credencial = credenciales[indice]
             punto = puntos[indice]
 
-            # Se alternan intentos permitidos y denegados.
-            if numero % 4 == 0:
+            if numero % 4 == 0 or numero % 10 == 0:
                 resultado = AccessRecord.Result.DENIED
-                descripcion = "Intento denegado de demostración."
-            elif numero % 10 == 0:
-                resultado = AccessRecord.Result.DENIED
-                descripcion = (
-                    "Intento denegado por credencial de demostración."
-                )
             else:
                 resultado = AccessRecord.Result.ALLOWED
-                descripcion = "Intento permitido de demostración."
 
-            # Algunos intentos utilizan UID desconocido.
             if numero % 10 == 0:
                 uid = f"UID-DESCONOCIDO-{numero:04d}"
                 credencial_registro = None
@@ -374,29 +355,25 @@ class Command(BaseCommand):
                 },
             )
 
-            # Actualizar registros creados por versiones anteriores.
             if registro.person_id != persona.pk:
                 registro.person = persona
                 registro.save(update_fields=["person"])
 
-            # Distribuir fechas para probar filtros históricos.
             fecha_registro = ahora - timedelta(
                 days=numero % 30,
                 hours=numero % 24,
             )
 
-            AccessRecord.objects.filter(
-                pk=registro.pk
-            ).update(date_time=fecha_registro)
+            AccessRecord.objects.filter(pk=registro.pk).update(
+                date_time=fecha_registro
+            )
 
         # =====================================================
         # RESUMEN
         # =====================================================
         self.stdout.write("")
         self.stdout.write(
-            self.style.SUCCESS(
-                "SEMILLA SMARTCONNECT COMPLETADA."
-            )
+            self.style.SUCCESS("SEMILLA SMARTCONNECT COMPLETADA.")
         )
 
         modelos = [
@@ -451,5 +428,5 @@ class Command(BaseCommand):
                 "description__startswith": "SEMILLA_SMARTCONNECT_DEMO_"
             },
         }
-
         return filtros[nombre]
+        #comentario de prueba
