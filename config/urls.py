@@ -44,8 +44,7 @@ urlpatterns = [
 
     # API de control de acceso
     path(
-        "api/access-control/",
-        include("access_control.urls"),
+        "api/",include("access_control.urls"),
     ),
 
     # Autenticación JWT

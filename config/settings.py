@@ -33,7 +33,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
 
     "rest_framework",
-
+    "core",
     "people.apps.PeopleConfig",
     "infrastructure.apps.InfrastructureConfig",
     "access_control.apps.AccessControlConfig",

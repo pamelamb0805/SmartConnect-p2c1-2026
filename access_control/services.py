@@ -3,39 +3,34 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from infrastructure.models import AccessPoint
-from .models import (
-    Role,
-    PersonRole,
-    Credential,
-    AccessRecord,
-)
+from .models import Role, PersonRole, Credential, AccessRecord
 
 
 @transaction.atomic
-def evaluate_and_register_access(uid_rfid, access_point, medium):
+def evaluate_and_register_access(person, uid_rfid, access_point, medium):
     """
-    Evalúa un intento de acceso y registra siempre el resultado.
-
-    Un intento con UID desconocido también queda registrado,
-    conservando el UID recibido.
+    Identifica a la persona desde el usuario autenticado.
+    El UID debe pertenecer a esa persona.
+    Siempre registra el intento, permitido o denegado.
     """
-
-    uid_rfid = uid_rfid.strip()
+    uid_rfid = (uid_rfid or "").strip()
     today = timezone.localdate()
 
+    # Nunca se identifica a otra persona usando solamente el UID.
     credential = (
         Credential.objects
         .select_related("person")
-        .filter(uid_rfid=uid_rfid)
+        .filter(uid_rfid=uid_rfid, person=person)
         .first()
     )
 
     allowed = False
-    reason = ""
-    
-    if credential is None:
-        reason = "Credencial desconocida."
+
+    if not uid_rfid:
+        reason = "No se recibió una credencial."
+
+    elif credential is None:
+        reason = "Credencial desconocida o no pertenece a la persona autenticada."
 
     elif credential.status != Credential.Status.ACTIVE:
         reason = "La credencial está inactiva o bloqueada."
@@ -48,7 +43,7 @@ def evaluate_and_register_access(uid_rfid, access_point, medium):
 
     else:
         assignments = PersonRole.objects.filter(
-            person_id=credential.person_id,
+            person=person,
             status=PersonRole.Status.ACTIVE,
             role__status=Role.Status.ACTIVE,
             start_date__lte=today,
@@ -73,10 +68,7 @@ def evaluate_and_register_access(uid_rfid, access_point, medium):
             allowed = True
             reason = "Acceso autorizado por asignación de rol vigente."
         else:
-            reason = (
-                "La persona no tiene una asignación de rol "
-                "activa y vigente para este terreno."
-            )
+            reason = "La persona no tiene autorización vigente para este terreno."
 
     record = AccessRecord.objects.create(
         medium=medium,
@@ -97,4 +89,5 @@ def evaluate_and_register_access(uid_rfid, access_point, medium):
         "description": reason,
         "record": record,
         "credential": credential,
+        "person": person,
     }

@@ -330,18 +330,23 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
 
 class CheckAccessView(APIView):
     """
-    Evalúa un intento de acceso físico y registra
-    tanto los resultados permitidos como los denegados.
-
-    Una denegación física se responde con HTTP 200
-    y autorizado=False; no representa un error 403 de API.
+    Identifica a la persona mediante el JWT,
+    comprueba su autorización y registra el intento.
     """
-
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasLinkedPerson]
 
     def post(self, request):
         serializer = AccessRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        # La identidad viene del JWT, nunca del cuerpo de la petición.
+        person = get_person_for_user(request.user)
+
+        if person is None:
+            return Response(
+                {"error": "La cuenta no tiene una persona vinculada."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         uid_rfid = serializer.validated_data["uid_rfid"]
         access_point_id = serializer.validated_data["access_point_id"]
@@ -356,20 +361,17 @@ class CheckAccessView(APIView):
 
         if access_point is None:
             return Response(
-                {
-                    "error": "El punto de acceso indicado no existe.",
-                    "access_point_id": access_point_id,
-                },
+                {"error": "El punto de acceso indicado no existe."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         evaluation = evaluate_and_register_access(
+            person=person,
             uid_rfid=uid_rfid,
             access_point=access_point,
             medium=medium,
         )
 
-        credential = evaluation["credential"]
         record = evaluation["record"]
 
         return Response(
@@ -380,16 +382,11 @@ class CheckAccessView(APIView):
                 "registro": record.id_access_record,
                 "fecha_hora": record.date_time,
                 "uid_recibido": record.uid_received,
-                "persona": (
-                    str(credential.person)
-                    if credential
-                    else None
-                ),
+                "persona": str(person),
                 "punto_acceso": access_point.name,
                 "terreno": access_point.terrain.name,
             },
             status=status.HTTP_200_OK,
         )
-
 
 #crud operacional access -record - error 404
