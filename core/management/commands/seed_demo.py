@@ -142,6 +142,7 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS("ROL: 100 comprobados."))
 
+        
         # =====================================================
         # 6. PERSONA_ROL: 100 registros
         # =====================================================
@@ -150,28 +151,58 @@ class Command(BaseCommand):
         for numero in range(1, 101):
             indice = numero - 1
             persona = personas[indice]
-            rol = roles[indice]
 
-            if rol.scope == Role.Scope.TERRAIN:
-                terreno = terrenos[indice]
-                vivienda = None
-            else:
+            # Escenario 1: residente autorizado por vivienda.
+            if indice == 0:
+                rol = roles[1]
                 terreno = None
-                vivienda = viviendas[indice]
+                vivienda = viviendas[0]
 
-            fecha_inicio = hoy - timedelta(days=numero * 3)
+            # Escenario 2: trabajador autorizado por terreno.
+            elif indice == 1:
+                rol = roles[0]
+                terreno = terrenos[0]
+                vivienda = None
+
+            # Resto de las asignaciones.
+            else:
+                rol = roles[indice]
+
+                if rol.scope == Role.Scope.TERRAIN:
+                    terreno = terrenos[indice]
+                    vivienda = None
+                else:
+                    terreno = None
+                    vivienda = viviendas[indice]
+
+            fecha_inicio = (
+                hoy - timedelta(days=30)
+                if indice in (0, 1)
+                else hoy - timedelta(days=numero * 3)
+            )
 
             fecha_fin = (
-                hoy - timedelta(days=1)
-                if numero % 10 == 0
-                else None
+                None
+                if indice in (0, 1) or numero % 10 != 0
+                else hoy - timedelta(days=1)
             )
 
             estado = (
-                PersonRole.Status.INACTIVE
-                if numero % 10 == 0
-                else PersonRole.Status.ACTIVE
+                PersonRole.Status.ACTIVE
+                if indice in (0, 1) or numero % 10 != 0
+                else PersonRole.Status.INACTIVE
             )
+
+            # Eliminar asignaciones anteriores de esta persona
+            # para mantener una sola asignación por escenario.
+            if indice in (0, 1):
+                PersonRole.objects.filter(
+                    person=persona
+                ).exclude(
+                    role=rol,
+                    terrain=terreno,
+                    dwelling=vivienda,
+                ).delete()
 
             asignacion, _ = PersonRole.objects.get_or_create(
                 person=persona,
@@ -184,46 +215,31 @@ class Command(BaseCommand):
                     "status": estado,
                 },
             )
+
+            # Mantener actualizados los escenarios de demostración.
+            asignacion.start_date = fecha_inicio
+            asignacion.end_date = fecha_fin
+            asignacion.status = estado
+            asignacion.full_clean()
+            asignacion.save()
+
+            # Eliminar duplicados de esta misma relación,
+            # conservando la asignación principal.
+            PersonRole.objects.filter(
+                person=persona,
+                role=rol,
+                terrain=terreno,
+                dwelling=vivienda,
+            ).exclude(
+                pk=asignacion.pk
+            ).delete()
+
             asignaciones.append(asignacion)
 
         self.stdout.write(
             self.style.SUCCESS("PERSONA_ROL: 100 comprobadas.")
         )
 
-        # =====================================================
-        # ESCENARIOS DE PRUEBA
-        # =====================================================
-        residente = personas[0]
-        trabajador = personas[1]
-        persona_sin_permiso = personas[2]
-
-        terreno_prueba = terrenos[0]
-        vivienda_prueba = viviendas[0]
-
-        # Residente: autorizado mediante su vivienda.
-        asignacion_residente = asignaciones[0]
-        asignacion_residente.role = roles[1]
-        asignacion_residente.terrain = None
-        asignacion_residente.dwelling = vivienda_prueba
-        asignacion_residente.start_date = hoy - timedelta(days=30)
-        asignacion_residente.end_date = None
-        asignacion_residente.status = PersonRole.Status.ACTIVE
-        asignacion_residente.full_clean()
-        asignacion_residente.save()
-
-        # Trabajador: autorizado directamente por el terreno.
-        asignacion_trabajador = asignaciones[1]
-        asignacion_trabajador.role = roles[0]
-        asignacion_trabajador.terrain = terreno_prueba
-        asignacion_trabajador.dwelling = None
-        asignacion_trabajador.start_date = hoy - timedelta(days=30)
-        asignacion_trabajador.end_date = None
-        asignacion_trabajador.status = PersonRole.Status.ACTIVE
-        asignacion_trabajador.full_clean()
-        asignacion_trabajador.save()
-
-        # La tercera persona conserva su asignación al terreno 3.
-        # No está autorizada para ingresar al terreno 1.
 
         # =====================================================
         # 7. CREDENCIAL: 100 registros
