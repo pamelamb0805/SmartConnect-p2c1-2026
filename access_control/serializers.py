@@ -146,6 +146,7 @@ class AccessRecordSerializer(serializers.ModelSerializer):
         source="credential.uid_rfid",
         read_only=True,
     )
+    person = serializers.PrimaryKeyRelatedField(read_only=True)
     person_name = serializers.SerializerMethodField()
     medium_display = serializers.CharField(
         source="get_medium_display",
@@ -176,10 +177,14 @@ class AccessRecordSerializer(serializers.ModelSerializer):
         read_only_fields = ["date_time"]
 
     def get_person_name(self, obj):
+        if obj.person_id:
+            return str(obj.person)
+
         if obj.credential_id:
             return str(obj.credential.person)
-        return None
 
+        return None
+    
     def validate(self, attrs):
         credential = attrs.get(
             "credential",

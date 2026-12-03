@@ -225,6 +225,15 @@ class AccessRecord(models.Model):
         blank=True,
         verbose_name="UID recibido",
     )
+    person = models.ForeignKey(
+        "people.Person",
+        on_delete=models.SET_NULL,
+        related_name="access_records",
+        db_column="id_persona",
+        null=True,
+        blank=True,
+        verbose_name="Persona que realizó el intento",
+    )
     access_point = models.ForeignKey(
         "infrastructure.AccessPoint",
         on_delete=models.PROTECT,

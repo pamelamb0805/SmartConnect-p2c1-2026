@@ -30,7 +30,10 @@ def evaluate_and_register_access(person, uid_rfid, access_point, medium):
         reason = "No se recibió una credencial."
 
     elif credential is None:
-        reason = "Credencial desconocida o no pertenece a la persona autenticada."
+        reason = (
+            "Credencial desconocida o no pertenece "
+            "a la persona autenticada."
+        )
 
     elif credential.status != Credential.Status.ACTIVE:
         reason = "La credencial está inactiva o bloqueada."
@@ -66,10 +69,17 @@ def evaluate_and_register_access(person, uid_rfid, access_point, medium):
 
         if assignments.exists():
             allowed = True
-            reason = "Acceso autorizado por asignación de rol vigente."
+            reason = (
+                "Acceso autorizado por asignación "
+                "de rol vigente."
+            )
         else:
-            reason = "La persona no tiene autorización vigente para este terreno."
+            reason = (
+                "La persona no tiene autorización vigente "
+                "para este terreno."
+            )
 
+    # Registrar siempre el intento, incluso si fue denegado.
     record = AccessRecord.objects.create(
         medium=medium,
         result=(
@@ -79,6 +89,7 @@ def evaluate_and_register_access(person, uid_rfid, access_point, medium):
         ),
         description=reason,
         uid_received=uid_rfid,
+        person=person,
         access_point=access_point,
         credential=credential,
     )

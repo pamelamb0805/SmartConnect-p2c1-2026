@@ -112,21 +112,22 @@ class CanAccessRecord(BasePermission):
         if person is None:
             return False
 
-        # El titular puede consultar los registros
-        # asociados a sus propias credenciales.
+        # Permitir consultar registros asociados directamente a la persona.
+        if obj.person_id == person.pk:
+            return True
+
+        # Compatibilidad con registros antiguos asociados por credencial.
         if (
             obj.credential_id
             and obj.credential.person_id == person.pk
         ):
             return True
 
-        # También se permiten registros de puntos de acceso
-        # ubicados en terrenos autorizados para la persona.
+        # Permitir registros de terrenos autorizados.
         return user_can_access_terrain(
             request.user,
             obj.access_point.terrain_id,
         )
-
 
 class RoleViewSet(viewsets.ModelViewSet):
     queryset = Role.objects.all()
@@ -224,6 +225,7 @@ class CredentialViewSet(viewsets.ModelViewSet):
 
 class AccessRecordViewSet(viewsets.ModelViewSet):
     queryset = AccessRecord.objects.select_related(
+        "person",
         "access_point",
         "access_point__terrain",
         "credential",
@@ -245,8 +247,9 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
             if person is None:
                 return queryset.none()
 
-            own_records = Q(
-                credential__person_id=person.pk
+            own_records = (
+                Q(person_id=person.pk)
+                | Q(credential__person_id=person.pk)
             )
 
             terrain_ids = (
@@ -272,7 +275,8 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
 
             if "person" in filters:
                 queryset = queryset.filter(
-                    credential__person_id=filters["person"]
+                    Q(person_id=filters["person"])
+                    | Q(credential__person_id=filters["person"])
                 )
 
             if "terrain" in filters:
@@ -286,14 +290,21 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
                 )
 
             if "result" in filters:
-                queryset = queryset.filter(result=filters["result"])
+                queryset = queryset.filter(
+                    result=filters["result"]
+                )
 
             if "medium" in filters:
-                queryset = queryset.filter(medium=filters["medium"])
+                queryset = queryset.filter(
+                    medium=filters["medium"]
+                )
 
             if "date_from" in filters:
                 fecha_inicio = timezone.make_aware(
-                    datetime.combine(filters["date_from"], time.min),
+                    datetime.combine(
+                        filters["date_from"],
+                        time.min,
+                    ),
                     timezone.get_current_timezone(),
                 )
                 queryset = queryset.filter(
@@ -312,7 +323,10 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
                     date_time__lt=fecha_fin
                 )
 
-        return queryset
+        return queryset.order_by(
+            "-date_time",
+            "-id_access_record",
+        )
 
     def perform_create(self, serializer):
         require_superuser(self.request.user)
@@ -327,7 +341,6 @@ class AccessRecordViewSet(viewsets.ModelViewSet):
             uid_received = credential.uid_rfid
 
         serializer.save(uid_received=uid_received)
-
 class CheckAccessView(APIView):
     """
     Identifica a la persona mediante el JWT,
