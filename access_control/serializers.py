@@ -24,6 +24,7 @@ class RoleSerializer(serializers.ModelSerializer):
             "scope_display",
             "status",
             "status_display",
+            "can_manage_invitations",
         ]
 
 

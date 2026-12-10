@@ -10,6 +10,14 @@ from .views import (
     CheckAccessView,
 )
 
+from .invitation_views import (
+    InvitationListCreateView,
+    InvitationDetailView,
+    DefaultInvitationDurationView,
+    PublicInvitationRedeemView,
+)
+
+
 router = DefaultRouter()
 
 router.register("roles", RoleViewSet, basename="role")
@@ -17,17 +25,14 @@ router.register("person-roles", PersonRoleViewSet, basename="person-role")
 router.register("credentials", CredentialViewSet, basename="credential")
 router.register("access-records", AccessRecordViewSet, basename="access-record")
 
+
 urlpatterns = [
-    # Evaluación y registro de intentos de acceso.
     path(
         "check-access/",
         CheckAccessView.as_view(),
         name="check-access",
     ),
 
-    # Ruta solicitada por la pauta:
-    # POST: registra un intento.
-    # GET: consulta el historial.
     path(
         "intentos-acceso/",
         AccessRecordViewSet.as_view({
@@ -35,6 +40,34 @@ urlpatterns = [
             "post": "create",
         }),
         name="intentos-acceso",
+    ),
+
+    # Crear y listar invitaciones
+    path(
+        "invitations/",
+        InvitationListCreateView.as_view(),
+        name="invitation-list-create",
+    ),
+
+    # Consultar, modificar duración y revocar
+    path(
+        "invitations/<int:pk>/",
+        InvitationDetailView.as_view(),
+        name="invitation-detail",
+    ),
+
+    # Configuración de duración predeterminada
+    path(
+        "invitations/configuracion/duracion/",
+        DefaultInvitationDurationView.as_view(),
+        name="invitation-duration-settings",
+    ),
+
+    # Canje público: NO requiere JWT
+    path(
+        "invitations/canjear/<str:code>/",
+        PublicInvitationRedeemView.as_view(),
+        name="invitation-redeem",
     ),
 ]
 
