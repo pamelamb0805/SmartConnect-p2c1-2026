@@ -137,6 +137,7 @@ class CredentialSerializer(serializers.ModelSerializer):
         return str(obj.person) if obj.person_id else None
 
 
+
 class AccessRecordSerializer(serializers.ModelSerializer):
     access_point_name = serializers.CharField(
         source="access_point.name",
@@ -172,9 +173,10 @@ class AccessRecordSerializer(serializers.ModelSerializer):
             "access_point_name",
             "credential",
             "credential_uid",
+            "person",
             "person_name",
         ]
-        read_only_fields = ["date_time"]
+        read_only_fields = ["date_time", "person"]
 
     def get_person_name(self, obj):
         if obj.person_id:
@@ -184,7 +186,7 @@ class AccessRecordSerializer(serializers.ModelSerializer):
             return str(obj.credential.person)
 
         return None
-    
+
     def validate(self, attrs):
         credential = attrs.get(
             "credential",
@@ -198,7 +200,10 @@ class AccessRecordSerializer(serializers.ModelSerializer):
         if credential and uid_received:
             if credential.uid_rfid != uid_received:
                 raise serializers.ValidationError({
-                    "uid_received": "El UID recibido no coincide con la credencial seleccionada."
+                    "uid_received": (
+                        "El UID recibido no coincide con "
+                        "la credencial seleccionada."
+                    )
                 })
 
         return attrs

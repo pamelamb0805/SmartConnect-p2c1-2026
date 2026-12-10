@@ -2,7 +2,8 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-
+from django.conf import settings
+from django.utils import timezone
 
 class Role(models.Model):
     class Scope(models.TextChoices):
@@ -12,6 +13,12 @@ class Role(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "ACTIVO", "Activo"
         INACTIVE = "INACTIVO", "Inactivo"
+    #Agregar permiso a class Role
+    can_manage_invitations = models.BooleanField(
+        default=False,
+        db_column="puede_gestionar_invitaciones",
+        verbose_name="Puede gestionar invitaciones",
+    )
 
     id_role = models.AutoField(
         primary_key=True,
@@ -187,6 +194,7 @@ class AccessRecord(models.Model):
         RFID = "RFID", "RFID"
         APP = "APP", "Aplicación"
         OTHER = "OTRO", "Otro"
+        QR = "QR", "Código QR"
 
     class Result(models.TextChoices):
         ALLOWED = "PERMITIDO", "Permitido"
@@ -234,6 +242,35 @@ class AccessRecord(models.Model):
         blank=True,
         verbose_name="Persona que realizó el intento",
     )
+
+    #Registrar intentos QR sin asociar al invitado a una cuenta de usuario
+    invitation = models.ForeignKey(
+        "Invitation",
+        on_delete=models.PROTECT,
+        related_name="access_records",
+        db_column="id_invitacion",
+        null=True,
+        blank=True,
+        verbose_name="Invitación utilizada",
+    )
+
+    invited_guest_name = models.CharField(
+        max_length=120,
+        db_column="nombre_invitado",
+        blank=True,
+        verbose_name="Nombre del invitado",
+    )
+
+    invitation_requested_by = models.ForeignKey(
+        "people.Person",
+        on_delete=models.SET_NULL,
+        related_name="requested_invitation_access_records",
+        db_column="id_solicitante_invitacion",
+        null=True,
+        blank=True,
+        verbose_name="Solicitante de la invitación",
+    )
+
     access_point = models.ForeignKey(
         "infrastructure.AccessPoint",
         on_delete=models.PROTECT,
@@ -266,3 +303,212 @@ class AccessRecord(models.Model):
 
     def __str__(self):
         return f"{self.date_time} - {self.result} - {self.access_point}"
+
+#invitacion, configuracion predeterminada por terreno, auditoria de cada cambio de duracion
+class Invitation(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVA", "Activa"
+        USED = "UTILIZADA", "Utilizada"
+        REVOKED = "REVOCADA", "Revocada"
+        EXPIRED = "VENCIDA", "Vencida"
+
+    id_invitation = models.AutoField(
+        primary_key=True,
+        db_column="id_invitacion",
+    )
+
+    guest_name = models.CharField(
+        max_length=120,
+        db_column="nombre_invitado",
+    )
+
+    code = models.CharField(
+        max_length=128,
+        unique=True,
+        db_column="codigo_qr",
+    )
+
+    requested_by = models.ForeignKey(
+        "people.Person",
+        on_delete=models.PROTECT,
+        related_name="sent_invitations",
+        db_column="id_solicitante",
+    )
+
+    access_point = models.ForeignKey(
+        "infrastructure.AccessPoint",
+        on_delete=models.PROTECT,
+        related_name="invitations",
+        db_column="id_punto_acceso",
+    )
+
+    duration_minutes = models.PositiveSmallIntegerField(
+        default=30,
+        db_column="duracion_minutos",
+    )
+
+    issued_at = models.DateTimeField(
+        default=timezone.now,
+        db_column="fecha_emision",
+    )
+
+    expires_at = models.DateTimeField(
+        db_column="vence_en",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE,
+        db_column="estado",
+    )
+
+    used_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_column="fecha_uso",
+    )
+
+    revoked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_column="fecha_revocacion",
+    )
+
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revoked_invitations",
+        db_column="id_usuario_revocacion",
+    )
+
+    class Meta:
+        db_table = "invitacion"
+        verbose_name = "Invitación"
+        verbose_name_plural = "Invitaciones"
+        ordering = ["-issued_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(duration_minutes__gte=1)
+                    & Q(duration_minutes__lte=1440)
+                ),
+                name="ck_invitacion_duracion_positiva",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.guest_name} - {self.get_status_display()}"
+
+
+class InvitationSettings(models.Model):
+    terrain = models.OneToOneField(
+        "infrastructure.Terrain",
+        on_delete=models.CASCADE,
+        related_name="invitation_settings",
+        db_column="id_terreno",
+    )
+
+    default_duration_minutes = models.PositiveSmallIntegerField(
+        default=30,
+        db_column="duracion_predeterminada_minutos",
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        db_column="ultima_actualizacion",
+    )
+
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_invitation_settings",
+        db_column="id_usuario_actualizacion",
+    )
+
+    class Meta:
+        db_table = "configuracion_invitacion"
+        verbose_name = "Configuración de invitaciones"
+        verbose_name_plural = "Configuraciones de invitaciones"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(default_duration_minutes__gte=1)
+                    & Q(default_duration_minutes__lte=1440)
+                ),
+                name="ck_config_invitacion_duracion_positiva",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.terrain} - {self.default_duration_minutes} minutos"
+
+
+class InvitationDurationChange(models.Model):
+    class ChangeType(models.TextChoices):
+        DEFAULT = "PREDETERMINADA", "Duración predeterminada"
+        INVITATION = "INVITACION", "Invitación individual"
+
+    id_duration_change = models.AutoField(
+        primary_key=True,
+        db_column="id_cambio_duracion",
+    )
+
+    terrain = models.ForeignKey(
+        "infrastructure.Terrain",
+        on_delete=models.PROTECT,
+        related_name="invitation_duration_changes",
+        db_column="id_terreno",
+    )
+
+    invitation = models.ForeignKey(
+        Invitation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="duration_changes",
+        db_column="id_invitacion",
+    )
+
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="invitation_duration_changes",
+        db_column="id_usuario",
+    )
+
+    change_type = models.CharField(
+        max_length=20,
+        choices=ChangeType.choices,
+        db_column="tipo_cambio",
+    )
+
+    previous_duration_minutes = models.PositiveSmallIntegerField(
+        db_column="duracion_anterior",
+    )
+
+    new_duration_minutes = models.PositiveSmallIntegerField(
+        db_column="duracion_nueva",
+    )
+
+    changed_at = models.DateTimeField(
+        auto_now_add=True,
+        db_column="fecha_cambio",
+    )
+
+    class Meta:
+        db_table = "historial_duracion_invitacion"
+        verbose_name = "Cambio de duración de invitación"
+        verbose_name_plural = "Historial de duración de invitaciones"
+        ordering = ["-changed_at"]
+
+    def __str__(self):
+        return (
+            f"{self.terrain}: "
+            f"{self.previous_duration_minutes} → "
+            f"{self.new_duration_minutes} minutos"
+        )
