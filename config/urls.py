@@ -28,10 +28,34 @@ def api_home(request):
         },
     })
 
+def api_info(request):
+    """
+    Información general del proyecto.
+    Endpoint público, sin JWT y sin paginación.
+    """
+    return JsonResponse({
+        "autor": [
+            "Pamela Mejía",
+        ],
+        "asignatura": "Programación Back End",
+        "proyecto": "SmartConnect",
+        "descripcion": (
+            "API REST para administrar personas, terrenos, "
+            "viviendas, puntos de acceso y controlar ingresos "
+            "mediante RFID, móvil y códigos QR."
+        ),
+        "version": "1.0",
+    })
 
 urlpatterns = [
     # Inicio de la API
     path("", api_home, name="api-home"),
+
+    path(
+    "api/info/",
+    api_info,
+    name="api-info",
+    ),
 
     # Administración Django
     path("admin/", admin.site.urls),
