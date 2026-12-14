@@ -84,6 +84,12 @@ urlpatterns = [
         PublicInvitationRedeemView.as_view(),
         name="invitation-redeem-public",
     ),
+
+    path(
+    "accesos/movil/",
+    MobileAccessView.as_view(),
+    name="mobile-access",
+    ),
     
 ]
 

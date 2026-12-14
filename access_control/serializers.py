@@ -230,6 +230,8 @@ class AccessRequestSerializer(serializers.Serializer):
         ],
     )
 
+class MobileAccessRequestSerializer(serializers.Serializer):
+    acceso = serializers.IntegerField(min_value=1)
 
 class AccessRecordFilterSerializer(serializers.Serializer):
     person = serializers.IntegerField(

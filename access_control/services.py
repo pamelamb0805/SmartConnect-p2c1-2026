@@ -102,3 +102,74 @@ def evaluate_and_register_access(person, uid_rfid, access_point, medium):
         "credential": credential,
         "person": person,
     }
+
+@transaction.atomic
+def evaluate_mobile_access(*, person, access_point):
+    """
+    Evalúa un acceso solicitado desde la aplicación móvil.
+    La identidad de la persona proviene del JWT.
+    No utiliza UID RFID.
+    """
+
+    today = timezone.localdate()
+    allowed = False
+
+    if access_point.status != "ACTIVO":
+        reason = "El punto de acceso está inactivo."
+
+    elif access_point.terrain.status != "ACTIVO":
+        reason = "El terreno está inactivo."
+
+    else:
+        assignments = PersonRole.objects.filter(
+            person=person,
+            status=PersonRole.Status.ACTIVE,
+            role__status=Role.Status.ACTIVE,
+            start_date__lte=today,
+        ).filter(
+            Q(end_date__isnull=True)
+            | Q(end_date__gte=today)
+        ).filter(
+            Q(
+                role__scope=Role.Scope.TERRAIN,
+                terrain_id=access_point.terrain_id,
+                dwelling__isnull=True,
+            )
+            |
+            Q(
+                role__scope=Role.Scope.DWELLING,
+                dwelling__terrain_id=access_point.terrain_id,
+                dwelling__status="ACTIVO",
+                terrain__isnull=True,
+            )
+        )
+
+        if assignments.exists():
+            allowed = True
+            reason = "Acceso móvil autorizado."
+
+        else:
+            reason = (
+                "La persona no tiene autorización vigente "
+                "para este terreno."
+            )
+
+    record = AccessRecord.objects.create(
+        medium=AccessRecord.Medium.APP,
+        result=(
+            AccessRecord.Result.ALLOWED
+            if allowed
+            else AccessRecord.Result.DENIED
+        ),
+        description=reason,
+        uid_received="",
+        person=person,
+        access_point=access_point,
+        credential=None,
+    )
+
+    return {
+        "allowed": allowed,
+        "reason": reason,
+        "record": record,
+    }

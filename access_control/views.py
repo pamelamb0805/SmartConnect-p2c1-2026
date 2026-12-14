@@ -18,6 +18,7 @@ from .serializers import (
     AccessRecordSerializer,
     AccessRequestSerializer,
     AccessRecordFilterSerializer,
+    MobileAccessRequestSerializer,
 )
 from .pagination import AccessRecordPagination
 from .permissions import (
@@ -25,7 +26,7 @@ from .permissions import (
     get_active_assignments,
     user_can_access_terrain,
 )
-from .services import evaluate_and_register_access
+from .services import evaluate_and_register_access, evaluate_mobile_access
 from datetime import datetime, time, timedelta
 
 from django.utils import timezone
@@ -402,4 +403,65 @@ class CheckAccessView(APIView):
             status=status.HTTP_200_OK,
         )
 
-#crud operacional access -record - error 404
+class MobileAccessView(APIView):
+    """
+    Acceso desde aplicación móvil.
+    La persona se identifica exclusivamente mediante JWT.
+    """
+
+    permission_classes = [IsAuthenticated, HasLinkedPerson]
+
+    def post(self, request):
+        serializer = MobileAccessRequestSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
+        person = get_person_for_user(request.user)
+
+        if person is None:
+            return Response(
+                {"error": "La cuenta no tiene una persona vinculada."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        access_point = (
+            AccessPoint.objects
+            .select_related("terrain")
+            .filter(
+                pk=serializer.validated_data["acceso"]
+            )
+            .first()
+        )
+
+        if access_point is None:
+            return Response(
+                {"error": "El punto de acceso no existe."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        evaluation = evaluate_mobile_access(
+            person=person,
+            access_point=access_point,
+        )
+
+        record = evaluation["record"]
+
+        return Response(
+            {
+                "intento_id": record.pk,
+                "resultado": (
+                    "permitido"
+                    if evaluation["allowed"]
+                    else "denegado"
+                ),
+                "motivo": evaluation["reason"],
+                "persona": str(person),
+                "acceso": {
+                    "id": access_point.pk,
+                    "nombre": access_point.name,
+                },
+                "fecha_hora": record.date_time,
+            },
+            status=status.HTTP_201_CREATED,
+        )
