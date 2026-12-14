@@ -116,6 +116,7 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 # Django REST Framework
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -132,7 +133,14 @@ REST_FRAMEWORK = {
         "rest_framework.parsers.FormParser",
         "rest_framework.parsers.MultiPartParser",
     ],
+    "DEFAULT_PAGINATION_CLASS": (
+        "access_control.pagination.GlobalPagination"
+    ),
+    "DEFAULT_FILTER_BACKENDS": [
+        "access_control.pagination.StableOrderingFilter",
+    ],
 }
+
 
 
 
