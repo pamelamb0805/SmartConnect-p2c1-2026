@@ -557,6 +557,7 @@ class RFIDIntegrityTests(TestCase):
         self.client.force_authenticate(user=self.user)
 
         self.person = Person.objects.create(
+            user=self.user,
             rut="55555555-5",
             first_name="Persona",
             last_name="Integridad",
