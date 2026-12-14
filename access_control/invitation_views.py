@@ -214,6 +214,7 @@ class InvitationDetailView(APIView):
             pk=pk,
         )
 
+
     def get(self, request, pk):
         invitation = self.get_object(pk)
 
@@ -225,11 +226,16 @@ class InvitationDetailView(APIView):
         expire_invitation(invitation)
 
         data = InvitationSerializer(invitation).data
+
         data["link_qr"] = request.build_absolute_uri(
-            f"/api/invitations/canjear/{invitation.code}/"
+            reverse(
+                "invitation-qr",
+                kwargs={"pk": invitation.pk},
+            )
         )
 
         return Response(data)
+
 
     def patch(self, request, pk):
         invitation = self.get_object(pk)
