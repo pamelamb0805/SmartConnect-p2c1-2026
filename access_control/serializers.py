@@ -282,3 +282,11 @@ class AccessRecordFilterSerializer(serializers.Serializer):
             })
 
         return attrs
+
+#Acceso RFID serializer
+class RFIDDeviceAccessRequestSerializer(serializers.Serializer):
+    uid_rfid = serializers.CharField(
+        max_length=100,
+        allow_blank=False,
+        trim_whitespace=True,
+    )

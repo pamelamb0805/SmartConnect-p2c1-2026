@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 from people.models import Person
 from infrastructure.models import AccessPoint
 
-from .models import Role, PersonRole, Credential, AccessRecord
+from .models import Role, PersonRole, Credential, AccessRecord, RFIDReader
 from .serializers import (
     RoleSerializer,
     PersonRoleSerializer,
@@ -19,6 +19,8 @@ from .serializers import (
     AccessRequestSerializer,
     AccessRecordFilterSerializer,
     MobileAccessRequestSerializer,
+    RFIDDeviceAccessRequestSerializer,
+
 )
 from .pagination import AccessRecordPagination
 from .permissions import (
@@ -26,10 +28,67 @@ from .permissions import (
     get_active_assignments,
     user_can_access_terrain,
 )
-from .services import evaluate_and_register_access, evaluate_mobile_access
+from .services import evaluate_and_register_access, evaluate_mobile_access,evaluate_rfid_device_access
 from datetime import datetime, time, timedelta
 
 from django.utils import timezone
+from .authentication import RFIDDeviceAuthenticatio
+
+#clase RFID Device Access
+class HasRFIDDevice(BasePermission):
+    message = "Se requiere un lector RFID autenticado."
+
+    def has_permission(self, request, view):
+        return (
+            isinstance(request.auth, RFIDReader)
+            and request.auth.status == RFIDReader.Status.ACTIVE
+        )
+
+
+class RFIDDeviceAccessView(APIView):
+    """
+    Endpoint exclusivo para lectores RFID.
+    No requiere JWT de una persona.
+    """
+
+    authentication_classes = [RFIDDeviceAuthentication]
+    permission_classes = [HasRFIDDevice]
+
+    def post(self, request):
+        serializer = RFIDDeviceAccessRequestSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
+        reader = request.auth
+
+        evaluation = evaluate_rfid_device_access(
+            uid_rfid=serializer.validated_data["uid_rfid"],
+            reader=reader,
+        )
+
+        record = evaluation["record"]
+
+        return Response(
+            {
+                "intento_id": record.pk,
+                "resultado": (
+                    "permitido"
+                    if evaluation["allowed"]
+                    else "denegado"
+                ),
+                "motivo": evaluation["reason"],
+                "lector": reader.name,
+                "punto_acceso": reader.access_point.name,
+                "persona": (
+                    str(record.person)
+                    if record.person_id
+                    else None
+                ),
+                "fecha_hora": record.date_time,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 def require_superuser(user):
     if not user.is_superuser:

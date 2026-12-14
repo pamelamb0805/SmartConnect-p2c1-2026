@@ -512,3 +512,51 @@ class InvitationDurationChange(models.Model):
             f"{self.previous_duration_minutes} → "
             f"{self.new_duration_minutes} minutos"
         )
+
+#Class RFID Reader
+class RFIDReader(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVO", "Activo"
+        INACTIVE = "INACTIVO", "Inactivo"
+
+    id_reader = models.AutoField(
+        primary_key=True,
+        db_column="id_lector",
+    )
+
+    name = models.CharField(
+        max_length=100,
+        db_column="nombre",
+    )
+
+    access_point = models.ForeignKey(
+        "infrastructure.AccessPoint",
+        on_delete=models.PROTECT,
+        related_name="rfid_readers",
+        db_column="id_punto_acceso",
+    )
+
+    key_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        db_column="clave_hash",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE,
+        db_column="estado",
+    )
+
+    class Meta:
+        db_table = "lector_rfid"
+        verbose_name = "Lector RFID"
+        verbose_name_plural = "Lectores RFID"
+
+    @property
+    def is_authenticated(self):
+        return True
+
+    def __str__(self):
+        return f"{self.name} - {self.access_point}"

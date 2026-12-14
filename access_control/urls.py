@@ -9,6 +9,7 @@ from .views import (
     AccessRecordViewSet,
     CheckAccessView,
     MobileAccessView,
+    RFIDDeviceAccessView
 )
 
 from .invitation_views import (
@@ -90,6 +91,12 @@ urlpatterns = [
     "accesos/movil/",
     MobileAccessView.as_view(),
     name="mobile-access",
+    ),
+
+    path(
+    "accesos/rfid/",
+    RFIDDeviceAccessView.as_view(),
+    name="rfid-device-access",
     ),
     
 ]
