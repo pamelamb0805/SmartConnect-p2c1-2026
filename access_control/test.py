@@ -286,7 +286,7 @@ class AccessRecordFilterTests(TestCase):
             {"person": self.person.pk},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["id_access_record"],
@@ -299,7 +299,7 @@ class AccessRecordFilterTests(TestCase):
             {"terrain": self.terrain.pk},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
 
     def test_filtrar_por_punto_de_acceso(self):
@@ -308,7 +308,7 @@ class AccessRecordFilterTests(TestCase):
             {"access_point": self.access_point.pk},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
 
     def test_filtrar_por_resultado(self):
@@ -317,7 +317,7 @@ class AccessRecordFilterTests(TestCase):
             {"result": AccessRecord.Result.DENIED},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["result"],
@@ -330,7 +330,7 @@ class AccessRecordFilterTests(TestCase):
             {"medium": AccessRecord.Medium.APP},
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["medium"],
@@ -348,7 +348,7 @@ class AccessRecordFilterTests(TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 2)
 
     def test_rango_de_fechas_invertido_responde_400(self):
@@ -389,7 +389,7 @@ class AccessRecordFilterTests(TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["id_access_record"],
@@ -497,7 +497,7 @@ class AuthorizationSecurityTests(TestCase):
 
         response = self.client.get(reverse("vivienda-list"))
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
 
         ids = [
             item["id_dwelling"]
