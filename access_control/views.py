@@ -32,7 +32,7 @@ from .services import evaluate_and_register_access, evaluate_mobile_access,evalu
 from datetime import datetime, time, timedelta
 
 from django.utils import timezone
-from .authentication import RFIDDeviceAuthenticatio
+from .authentication import RFIDDeviceAuthentication
 
 #clase RFID Device Access
 class HasRFIDDevice(BasePermission):

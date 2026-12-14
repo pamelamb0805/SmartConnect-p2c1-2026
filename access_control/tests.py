@@ -63,6 +63,7 @@ class AccessControlServiceTests(TestCase):
 
     def evaluate(self, uid="UID-TEST-001", access_point=None):
         return evaluate_and_register_access(
+            person=self.person,
             uid_rfid=uid,
             access_point=access_point or self.access_point,
             medium=AccessRecord.Medium.RFID,

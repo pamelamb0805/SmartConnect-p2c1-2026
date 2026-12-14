@@ -35,6 +35,7 @@ class AccessControlTests(TestCase):
         self.client.force_authenticate(user=self.user)
 
         self.person = Person.objects.create(
+            user=self.user,
             rut="11111111-1",
             first_name="Persona",
             last_name="Prueba",
@@ -96,7 +97,7 @@ class AccessControlTests(TestCase):
     def test_credencial_activa_y_rol_vigente_permiten_acceso(self):
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertTrue(response.data["autorizado"])
         self.assertEqual(
             response.data["resultado"],
@@ -107,7 +108,7 @@ class AccessControlTests(TestCase):
     def test_uid_desconocido_deniega_y_registra_intento(self):
         response = self.check_access(uid="UID-DESCONOCIDO")
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
         self.assertEqual(
             response.data["resultado"],
@@ -128,7 +129,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_credencial_inactiva_deniega_acceso(self):
@@ -137,7 +138,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_asignacion_vencida_deniega_acceso(self):
@@ -148,7 +149,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_rol_inactivo_deniega_acceso(self):
@@ -157,7 +158,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_punto_acceso_inactivo_deniega_acceso(self):
@@ -166,7 +167,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_terreno_inactivo_deniega_acceso(self):
@@ -175,7 +176,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
     def test_punto_acceso_inexistente_responde_404(self):
@@ -196,7 +197,7 @@ class AccessControlTests(TestCase):
 
         response = self.check_access()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
 
@@ -285,7 +286,7 @@ class AccessRecordFilterTests(TestCase):
             {"person": self.person.pk},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["id_access_record"],
@@ -298,7 +299,7 @@ class AccessRecordFilterTests(TestCase):
             {"terrain": self.terrain.pk},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
 
     def test_filtrar_por_punto_de_acceso(self):
@@ -307,7 +308,7 @@ class AccessRecordFilterTests(TestCase):
             {"access_point": self.access_point.pk},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
 
     def test_filtrar_por_resultado(self):
@@ -316,7 +317,7 @@ class AccessRecordFilterTests(TestCase):
             {"result": AccessRecord.Result.DENIED},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["result"],
@@ -329,7 +330,7 @@ class AccessRecordFilterTests(TestCase):
             {"medium": AccessRecord.Medium.APP},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["medium"],
@@ -347,7 +348,7 @@ class AccessRecordFilterTests(TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 2)
 
     def test_rango_de_fechas_invertido_responde_400(self):
@@ -388,7 +389,7 @@ class AccessRecordFilterTests(TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["id_access_record"],
@@ -496,7 +497,7 @@ class AuthorizationSecurityTests(TestCase):
 
         response = self.client.get(reverse("vivienda-list"))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
 
         ids = [
             item["id_dwelling"]
@@ -612,7 +613,7 @@ class RFIDIntegrityTests(TestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["autorizado"])
 
         self.credential.refresh_from_db()
