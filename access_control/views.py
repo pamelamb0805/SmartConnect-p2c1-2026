@@ -400,7 +400,7 @@ class CheckAccessView(APIView):
                 "punto_acceso": access_point.name,
                 "terreno": access_point.terrain.name,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_201_CREATED,
         )
 
 class MobileAccessView(APIView):

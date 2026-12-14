@@ -8,6 +8,7 @@ from .views import (
     CredentialViewSet,
     AccessRecordViewSet,
     CheckAccessView,
+    MobileAccessView,
 )
 
 from .invitation_views import (
