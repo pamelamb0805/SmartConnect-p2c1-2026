@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.throttling import AnonRateThrottle
 
 from infrastructure.models import AccessPoint, Terrain
 
@@ -301,10 +302,16 @@ class DefaultInvitationDurationView(APIView):
             "actualizada_en": settings.updated_at,
         })
 
+class PublicInvitationThrottle(AnonRateThrottle):
+    """
+    Limita los intentos de canje QR por dirección IP.
+    """
+    rate = "10/minute"
 
 class PublicInvitationRedeemView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [PublicInvitationThrottle]
 
     def post(self, request, code=None):
         codigo_qr = (
