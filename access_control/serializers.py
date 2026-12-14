@@ -64,14 +64,34 @@ class PersonRoleSerializer(serializers.ModelSerializer):
     def get_dwelling_name(self, obj):
         return str(obj.dwelling) if obj.dwelling_id else None
 
+
     def validate(self, attrs):
         instance = self.instance
 
-        role = attrs.get("role", instance.role if instance else None)
-        terrain = attrs.get("terrain", instance.terrain if instance else None)
-        dwelling = attrs.get("dwelling", instance.dwelling if instance else None)
-        start_date = attrs.get("start_date", instance.start_date if instance else None)
-        end_date = attrs.get("end_date", instance.end_date if instance else None)
+        person = attrs.get(
+            "person",
+            instance.person if instance else None,
+        )
+        role = attrs.get(
+            "role",
+            instance.role if instance else None,
+        )
+        terrain = attrs.get(
+            "terrain",
+            instance.terrain if instance else None,
+        )
+        dwelling = attrs.get(
+            "dwelling",
+            instance.dwelling if instance else None,
+        )
+        start_date = attrs.get(
+            "start_date",
+            instance.start_date if instance else None,
+        )
+        end_date = attrs.get(
+            "end_date",
+            instance.end_date if instance else None,
+        )
 
         if role:
             if role.scope == Role.Scope.TERRAIN:
@@ -100,7 +120,30 @@ class PersonRoleSerializer(serializers.ModelSerializer):
                 )
             })
 
+        # Impedir asignaciones duplicadas.
+        if person and role:
+            duplicada = PersonRole.objects.filter(
+                person=person,
+                role=role,
+                terrain=terrain,
+                dwelling=dwelling,
+            )
+
+            if instance:
+                duplicada = duplicada.exclude(
+                    pk=instance.pk
+                )
+
+            if duplicada.exists():
+                raise serializers.ValidationError({
+                    "person": (
+                        "Esta persona ya tiene registrada "
+                        "esa asignación."
+                    )
+                })
+
         return attrs
+
 
     def create(self, validated_data):
         instance = PersonRole(**validated_data)
