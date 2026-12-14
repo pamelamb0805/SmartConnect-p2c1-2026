@@ -19,6 +19,7 @@ from .models import (
 )
 from .permissions import user_can_access_dwelling
 
+
 class AccessControlTests(TestCase):
 
     def setUp(self):
@@ -498,10 +499,11 @@ class AuthorizationSecurityTests(TestCase):
         response = self.client.get(reverse("vivienda-list"))
 
         self.assertEqual(response.status_code, 200)
+        self.assertIn("results", response.data)
 
         ids = [
             item["id_dwelling"]
-            for item in response.data
+            for item in response.data["results"]
         ]
 
         self.assertIn(self.dwelling_one.pk, ids)
