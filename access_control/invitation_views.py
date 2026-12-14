@@ -35,6 +35,7 @@ from .invitation_serializers import (
 )
 from django.http import HttpResponse
 from django.urls import reverse
+from .pagination import GlobalPagination
 
 def qr_image_base64(content):
     qr = qrcode.QRCode(
@@ -69,15 +70,57 @@ class InvitationListCreateView(APIView):
 
         visible = []
 
+        # Primero se aplican los permisos.
         for invitation in invitations:
             expire_invitation(invitation)
 
             if can_view_invitation(request.user, invitation):
                 visible.append(invitation)
 
-        return Response(
-            InvitationSerializer(visible, many=True).data
+        # Ordenamiento permitido.
+        campos_ordenables = {
+            "id_invitation",
+            "guest_name",
+            "issued_at",
+            "expires_at",
+            "status",
+        }
+
+        ordering = request.query_params.get(
+            "ordering",
+            "-issued_at",
         )
+
+        descending = ordering.startswith("-")
+        campo = ordering.lstrip("-")
+
+        if campo not in campos_ordenables:
+            campo = "issued_at"
+            descending = True
+
+        # El ID funciona como desempate estable.
+        visible.sort(
+            key=lambda invitation: (
+                getattr(invitation, campo),
+                invitation.pk,
+            ),
+            reverse=descending,
+        )
+
+        # Paginación.
+        paginator = GlobalPagination()
+        page = paginator.paginate_queryset(
+            visible,
+            request,
+            view=self,
+        )
+
+        data = InvitationSerializer(
+            page,
+            many=True,
+        ).data
+
+        return paginator.get_paginated_response(data)   
 
     def post(self, request):
         serializer = InvitationCreateSerializer(data=request.data)
