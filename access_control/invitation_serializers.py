@@ -6,15 +6,15 @@ from .models import Invitation, InvitationSettings
 
 
 class InvitationCreateSerializer(serializers.Serializer):
-    guest_name = serializers.CharField(
+    nombre_invitado = serializers.CharField(
         max_length=120,
         min_length=3,
         trim_whitespace=True,
     )
 
-    access_point_id = serializers.IntegerField(min_value=1)
+    acceso = serializers.IntegerField(min_value=1)
 
-    def validate_access_point_id(self, value):
+    def validate_acceso(self, value):
         try:
             access_point = AccessPoint.objects.select_related(
                 "terrain"
@@ -26,7 +26,6 @@ class InvitationCreateSerializer(serializers.Serializer):
 
         self.context["access_point"] = access_point
         return value
-
 
 class InvitationDurationSerializer(serializers.Serializer):
     duration_minutes = serializers.IntegerField(

@@ -13,6 +13,7 @@ from .views import (
 from .invitation_views import (
     InvitationListCreateView,
     InvitationDetailView,
+    InvitationQRImageView,
     DefaultInvitationDurationView,
     PublicInvitationRedeemView,
 )
@@ -69,6 +70,21 @@ urlpatterns = [
         PublicInvitationRedeemView.as_view(),
         name="invitation-redeem",
     ),
+    #Rutas QR:
+    # Imagen QR: protegida con JWT y permisos de la invitación.
+    path(
+        "invitations/<int:pk>/qr/",
+        InvitationQRImageView.as_view(),
+        name="invitation-qr",
+    ),
+
+    # Canje público: no requiere JWT.
+    path(
+        "accesos/invitacion/",
+        PublicInvitationRedeemView.as_view(),
+        name="invitation-redeem-public",
+    ),
+    
 ]
 
 urlpatterns += router.urls

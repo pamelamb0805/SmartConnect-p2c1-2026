@@ -33,7 +33,8 @@ from .invitation_serializers import (
     DefaultInvitationDurationSerializer,
     InvitationSerializer,
 )
-
+from django.http import HttpResponse
+from django.urls import reverse
 
 def qr_image_base64(content):
     qr = qrcode.QRCode(
@@ -59,7 +60,6 @@ def qr_image_base64(content):
 class InvitationListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
-
     def get(self, request):
         invitations = Invitation.objects.select_related(
             "requested_by",
@@ -79,39 +79,84 @@ class InvitationListCreateView(APIView):
             InvitationSerializer(visible, many=True).data
         )
 
-
     def post(self, request):
-        serializer = InvitationCreateSerializer(
-            data=request.data,
-        )
+        serializer = InvitationCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         access_point = serializer.context["access_point"]
 
         invitation = create_invitation(
             user=request.user,
-            guest_name=serializer.validated_data["guest_name"],
+            guest_name=serializer.validated_data["nombre_invitado"],
             access_point=access_point,
         )
 
+        # El QR contiene solamente el código aleatorio.
+        qr_base64 = qr_image_base64(invitation.code)
+
+        # link_qr apunta a la imagen PNG.
         link_qr = request.build_absolute_uri(
-            f"/api/invitations/canjear/{invitation.code}/"
-        )
-
-        qr_base64 = qr_image_base64(link_qr)
-
-        data = InvitationSerializer(invitation).data
-        data["link_qr"] = link_qr
-        data["qr_image_base64"] = qr_base64
-        data["qr_image_data_url"] = (
-            f"data:image/png;base64,{qr_base64}"
+            reverse(
+                "invitation-qr",
+                kwargs={"pk": invitation.pk},
+            )
         )
 
         return Response(
-            data,
+            {
+                "id": invitation.pk,
+                "nombre_invitado": invitation.guest_name,
+                "acceso": invitation.access_point_id,
+                "duracion_minutos": invitation.duration_minutes,
+                "vence_en": invitation.expires_at,
+                "link_qr": link_qr,
+                "codigo_qr": invitation.code,
+            },
             status=status.HTTP_201_CREATED,
         )
 
+class InvitationQRImageView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        invitation = get_object_or_404(
+            Invitation.objects.select_related(
+                "requested_by",
+                "access_point",
+            ),
+            pk=pk,
+        )
+
+        if not can_view_invitation(request.user, invitation):
+            raise PermissionDenied(
+                "No tienes permiso para descargar este código QR."
+            )
+
+        expire_invitation(invitation)
+
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=10,
+            border=4,
+        )
+
+        # El contenido del QR es el mismo codigo_qr.
+        qr.add_data(invitation.code)
+        qr.make(fit=True)
+
+        image = qr.make_image(
+            fill_color="black",
+            back_color="white",
+        )
+
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+
+        return HttpResponse(
+            buffer.getvalue(),
+            content_type="image/png",
+        )
 
 class InvitationDetailView(APIView):
     permission_classes = [IsAuthenticated]
@@ -212,45 +257,78 @@ class PublicInvitationRedeemView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
-    def post(self, request, code):
-        access_point_id = request.data.get("access_point_id")
+    def post(self, request, code=None):
+        codigo_qr = (
+            code or request.data.get("codigo_qr", "")
+        ).strip()
 
-        if not access_point_id:
+        acceso = request.data.get("acceso")
+
+        if not codigo_qr or not acceso:
             return Response(
-                {"error": "Debes indicar access_point_id."},
+                {
+                    "error": (
+                        "Debes indicar codigo_qr y acceso."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            acceso = int(acceso)
+            if acceso <= 0:
+                raise ValueError
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "El acceso debe ser un ID válido."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
             access_point = AccessPoint.objects.select_related(
                 "terrain"
-            ).get(pk=access_point_id)
-        except (AccessPoint.DoesNotExist, ValueError, TypeError):
+            ).get(pk=acceso)
+        except AccessPoint.DoesNotExist:
             return Response(
                 {"error": "El punto de acceso no existe."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         evaluation = redeem_invitation(
-            code=code,
+            code=codigo_qr,
             access_point=access_point,
         )
 
         record = evaluation["record"]
 
-        return Response(
-            {
-                "autorizado": evaluation["allowed"],
-                "resultado": record.result,
-                "mensaje": evaluation["reason"],
-                "registro": record.pk,
-                "fecha_hora": record.date_time,
-                "punto_acceso": access_point.name,
-                "terreno": access_point.terrain.name,
-            },
-            status=(
-                status.HTTP_201_CREATED
+        respuesta = {
+            "intento_id": record.pk,
+            "resultado": (
+                "permitido"
                 if evaluation["allowed"]
-                else status.HTTP_200_OK
+                else "denegado"
             ),
+            "motivo": evaluation["reason"],
+            "acceso": {
+                "id": access_point.pk,
+                "nombre": access_point.name,
+            },
+        }
+
+        # No se entregan datos personales si el acceso fue denegado.
+        if evaluation["allowed"]:
+            invitation = evaluation["invitation"]
+
+            respuesta["persona"] = {
+                "nombre": invitation.guest_name,
+                "tipo": "invitado",
+            }
+
+            respuesta["invitacion_estado"] = invitation.status
+
+        # Todo intento válido que genera registro devuelve 201,
+        # incluso cuando el resultado del negocio es denegado.
+        return Response(
+            respuesta,
+            status=status.HTTP_201_CREATED,
         )
