@@ -34,6 +34,12 @@ import hashlib
 
 from .models import RFIDReader
 from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from django.db import close_old_connections
+from django.test import TransactionTestCase
+
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
@@ -1791,3 +1797,131 @@ class InvitationAPIEdgeCaseTests(InvitationAPITests):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(AccessRecord.objects.count(), 0)
 
+
+class InvitationConcurrentRedemptionTests(TransactionTestCase):
+    """
+    Verifica que una invitación QR solo permita un canje
+    autorizado cuando llegan dos solicitudes simultáneas.
+
+    Ejecutar con la misma base de datos MySQL utilizada
+    por el proyecto, ya que se comprueba el bloqueo de filas.
+    """
+
+    reset_sequences = True
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="admin_qr_concurrente",
+            email="qr.concurrente@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="66666666-6",
+            first_name="Admin",
+            last_name="Concurrente",
+            email="qr.concurrente@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno concurrente",
+            address="Dirección concurrente",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso concurrente",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.role = Role.objects.create(
+            name="Administrador QR concurrente",
+            description="Permiso de invitación",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+            can_manage_invitations=True,
+        )
+
+        PersonRole.objects.create(
+            person=self.person,
+            role=self.role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+        self.invitation = create_invitation(
+            user=self.user,
+            guest_name="Invitado concurrente",
+            access_point=self.access_point,
+        )
+
+    def redeem_in_separate_connection(self, barrier):
+        close_old_connections()
+
+        try:
+            barrier.wait(timeout=10)
+
+            access_point = AccessPoint.objects.get(
+                pk=self.access_point.pk
+            )
+
+            result = redeem_invitation(
+                code=self.invitation.code,
+                access_point=access_point,
+            )
+
+            return result["allowed"]
+
+        finally:
+            close_old_connections()
+
+    def test_only_one_simultaneous_qr_redemption_is_allowed(self):
+        barrier = Barrier(2)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(
+                    self.redeem_in_separate_connection,
+                    barrier,
+                )
+                for _ in range(2)
+            ]
+
+            results = [
+                future.result(timeout=30)
+                for future in futures
+            ]
+
+        self.assertEqual(results.count(True), 1)
+        self.assertEqual(results.count(False), 1)
+
+        self.invitation.refresh_from_db()
+
+        self.assertEqual(
+            self.invitation.status,
+            Invitation.Status.USED,
+        )
+
+        self.assertEqual(
+            AccessRecord.objects.filter(
+                invitation=self.invitation,
+                result=AccessRecord.Result.ALLOWED,
+            ).count(),
+            1,
+        )
+
+        self.assertEqual(
+            AccessRecord.objects.filter(
+                invitation=self.invitation,
+                result=AccessRecord.Result.DENIED,
+            ).count(),
+            1,
+        )
