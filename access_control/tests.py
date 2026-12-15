@@ -27,6 +27,7 @@ from .invitation_services import (
     change_invitation_duration,
     revoke_invitation,
 )
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
@@ -805,3 +806,188 @@ class InvitationAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/png")
         self.assertTrue(response.content)
+
+
+class InvitationPermissionAndDurationTests(TestCase):
+    """Prueba permisos y límites de duración de invitaciones."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.admin = User.objects.create_user(
+            username="admin_duracion_test",
+            email="admin.duracion@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person_admin = Person.objects.create(
+            user=self.admin,
+            rut="66666666-6",
+            first_name="Admin",
+            last_name="Duracion",
+            email="admin.duracion@test.cl",
+        )
+
+        self.unauthorized_user = User.objects.create_user(
+            username="usuario_sin_permiso_qr",
+            email="sin.permiso.qr@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person_unauthorized = Person.objects.create(
+            user=self.unauthorized_user,
+            rut="55555555-5",
+            first_name="Usuario",
+            last_name="Sin Permiso",
+            email="sin.permiso.qr@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno permisos QR",
+            address="Dirección permisos QR",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso permisos QR",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        role = Role.objects.create(
+            name="Administrador duración QR",
+            description="Administra invitaciones del terreno",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+            can_manage_invitations=True,
+        )
+
+        PersonRole.objects.create(
+            person=self.person_admin,
+            role=role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+    def create_invitation(self):
+        return create_invitation(
+            user=self.admin,
+            guest_name="Invitado duración",
+            access_point=self.access_point,
+        )
+
+    def test_user_without_permission_cannot_create_invitation(self):
+        with self.assertRaises(PermissionDenied):
+            create_invitation(
+                user=self.unauthorized_user,
+                guest_name="Invitado no autorizado",
+                access_point=self.access_point,
+            )
+
+        self.assertEqual(Invitation.objects.count(), 0)
+
+    def test_user_without_permission_cannot_change_default_duration(self):
+        with self.assertRaises(PermissionDenied):
+            change_default_duration(
+                user=self.unauthorized_user,
+                terrain=self.terrain,
+                new_duration=60,
+            )
+
+        self.assertFalse(
+            InvitationSettings.objects.filter(
+                terrain=self.terrain
+            ).exists()
+        )
+
+    def test_user_without_permission_cannot_change_invitation_duration(self):
+        invitation = self.create_invitation()
+
+        with self.assertRaises(PermissionDenied):
+            change_invitation_duration(
+                user=self.unauthorized_user,
+                invitation=invitation,
+                new_duration=60,
+            )
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.duration_minutes, 30)
+
+    def test_duration_must_be_between_one_and_1440_minutes(self):
+        for invalid_duration in (0, -1, 1441):
+            with self.subTest(duration=invalid_duration):
+                with self.assertRaises(ValidationError):
+                    change_default_duration(
+                        user=self.admin,
+                        terrain=self.terrain,
+                        new_duration=invalid_duration,
+                    )
+
+    def test_used_invitation_cannot_change_duration(self):
+        invitation = self.create_invitation()
+
+        redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.USED,
+        )
+
+        with self.assertRaises(ValidationError):
+            change_invitation_duration(
+                user=self.admin,
+                invitation=invitation,
+                new_duration=60,
+            )
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.duration_minutes, 30)
+
+    def test_revoked_invitation_cannot_change_duration(self):
+        invitation = self.create_invitation()
+
+        revoke_invitation(
+            user=self.admin,
+            invitation=invitation,
+        )
+
+        with self.assertRaises(ValidationError):
+            change_invitation_duration(
+                user=self.admin,
+                invitation=invitation,
+                new_duration=60,
+            )
+
+        invitation.refresh_from_db()
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.REVOKED,
+        )
+
+    def test_expired_invitation_cannot_change_duration(self):
+        invitation = self.create_invitation()
+
+        invitation.expires_at = timezone.now() - timedelta(minutes=1)
+        invitation.save(update_fields=["expires_at"])
+
+        with self.assertRaises(ValidationError):
+            change_invitation_duration(
+                user=self.admin,
+                invitation=invitation,
+                new_duration=60,
+            )
+
+        invitation.refresh_from_db()
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.EXPIRED,
+        )
