@@ -33,6 +33,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 import hashlib
 
 from .models import RFIDReader
+from unittest.mock import patch
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
@@ -767,6 +768,10 @@ class InvitationAPITests(TestCase):
         self.assertIsNone(record.person)
         self.assertIsNone(record.invitation)
 
+    @patch(
+        "access_control.invitation_views.PublicInvitationThrottle.rate",
+        "1000/minute",
+    )
     def test_wrong_access_is_denied_without_consuming_qr(self):
         data = self.create_invitation_through_api()
 
@@ -792,6 +797,20 @@ class InvitationAPITests(TestCase):
         self.assertEqual(
             invitation.status,
             Invitation.Status.ACTIVE,
+        )
+
+        # El intento debe quedar registrado como denegado.
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(
+            record.result,
+            AccessRecord.Result.DENIED,
+        )
+        self.assertEqual(
+            record.medium,
+            AccessRecord.Medium.QR,
         )
 
     def test_qr_image_endpoint_returns_png(self):
@@ -1226,3 +1245,549 @@ class MobileAndRFIDEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(AccessRecord.objects.count(), 0)
+
+    #pruebas de APP y RFID
+    def test_mobile_access_requires_jwt(self):
+        client = APIClient()
+
+        response = client.post(
+            self.mobile_url,
+            {"acceso": self.access_point.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_mobile_access_returns_404_for_unknown_access_point(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user_allowed)
+
+        response = client.post(
+            self.mobile_url,
+            {"acceso": 999999},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_inactive_rfid_reader_cannot_authenticate(self):
+        self.reader.status = RFIDReader.Status.INACTIVE
+        self.reader.save(update_fields=["status"])
+
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-OK"},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_rfid_device_rejects_empty_uid(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": ""},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+
+#test checkpoint
+class CheckAccessEndpointTests(TestCase):
+    """Pruebas de integración y seguridad del endpoint check-access."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="usuario_check_access",
+            email="check.access@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="12121212-1",
+            first_name="Persona",
+            last_name="Principal",
+            email="check.access@test.cl",
+        )
+
+        self.other_user = User.objects.create_user(
+            username="usuario_check_otro",
+            email="check.otro@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.other_person = Person.objects.create(
+            user=self.other_user,
+            rut="13131313-1",
+            first_name="Otra",
+            last_name="Persona",
+            email="check.otro@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno endpoint check",
+            address="Dirección endpoint check",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso endpoint check",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.role = Role.objects.create(
+            name="Rol endpoint check",
+            description="Permiso de acceso para pruebas",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+        )
+
+        PersonRole.objects.create(
+            person=self.person,
+            role=self.role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+        self.credential = Credential.objects.create(
+            uid_rfid="UID-CHECK-PRINCIPAL",
+            status=Credential.Status.ACTIVE,
+            person=self.person,
+        )
+
+        self.other_credential = Credential.objects.create(
+            uid_rfid="UID-CHECK-OTRO",
+            status=Credential.Status.ACTIVE,
+            person=self.other_person,
+        )
+
+        self.url = reverse("check-access")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def payload(self, uid="UID-CHECK-PRINCIPAL"):
+        return {
+            "uid_rfid": uid,
+            "access_point_id": self.access_point.pk,
+            "medium": "RFID",
+        }
+
+    def test_authenticated_person_with_own_uid_is_allowed(self):
+        response = self.client.post(
+            self.url,
+            self.payload(),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.data["resultado"],
+            AccessRecord.Result.ALLOWED,
+        )
+
+        record = AccessRecord.objects.get(
+            pk=response.data["registro"]
+        )
+
+        self.assertEqual(record.person_id, self.person.pk)
+        self.assertEqual(
+            record.credential_id,
+            self.credential.pk,
+        )
+        self.assertEqual(
+            record.access_point_id,
+            self.access_point.pk,
+        )
+        self.assertEqual(record.medium, AccessRecord.Medium.RFID)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+
+    def test_user_cannot_use_another_person_uid(self):
+        response = self.client.post(
+            self.url,
+            self.payload("UID-CHECK-OTRO"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.data["resultado"],
+            AccessRecord.Result.DENIED,
+        )
+
+        record = AccessRecord.objects.get(
+            pk=response.data["registro"]
+        )
+
+        # El registro queda asociado al usuario autenticado,
+        # nunca a la persona dueña del UID ajeno.
+        self.assertEqual(record.person_id, self.person.pk)
+        self.assertIsNone(record.credential_id)
+        self.assertEqual(record.uid_received, "UID-CHECK-OTRO")
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+
+    def test_unknown_uid_is_denied_and_registered(self):
+        response = self.client.post(
+            self.url,
+            self.payload("UID-INEXISTENTE-CHECK"),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.data["resultado"],
+            AccessRecord.Result.DENIED,
+        )
+
+        record = AccessRecord.objects.get(
+            pk=response.data["registro"]
+        )
+
+        self.assertEqual(record.person_id, self.person.pk)
+        self.assertIsNone(record.credential_id)
+        self.assertEqual(
+            record.uid_received,
+            "UID-INEXISTENTE-CHECK",
+        )
+
+    def test_check_access_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.url,
+            self.payload(),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_check_access_rejects_invalid_payload(self):
+        response = self.client.post(
+            self.url,
+            {
+                "uid_rfid": "",
+                "access_point_id": "no-es-un-id",
+                "medium": "INVALIDO",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_check_access_returns_404_for_unknown_access_point(self):
+        response = self.client.post(
+            self.url,
+            {
+                "uid_rfid": "UID-CHECK-PRINCIPAL",
+                "access_point_id": 999999,
+                "medium": "RFID",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_account_without_linked_person_is_rejected(self):
+        User = get_user_model()
+
+        unlinked_user = User.objects.create_user(
+            username="usuario_sin_persona_check",
+            email="sin.persona.check@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.client.force_authenticate(user=unlinked_user)
+
+        response = self.client.post(
+            self.url,
+            self.payload(),
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+
+#pruebas de filtros del historial
+class AccessRecordFilterEndpointTests(TestCase):
+    """Prueba filtros del historial de accesos desde la API."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.admin = User.objects.create_superuser(
+            username="admin_filtros_historial",
+            email="admin.filtros@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.admin)
+
+        self.person = Person.objects.create(
+            rut="14141414-1",
+            first_name="Persona",
+            last_name="Filtros",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno filtros",
+            address="Dirección filtros",
+            status="ACTIVO",
+        )
+
+        self.other_terrain = Terrain.objects.create(
+            name="Otro terreno filtros",
+            address="Otra dirección filtros",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso filtros",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.other_access_point = AccessPoint.objects.create(
+            name="Otro acceso filtros",
+            point_type="ENTRADA",
+            status="ACTIVO",
+            terrain=self.other_terrain,
+        )
+
+        self.record_allowed = AccessRecord.objects.create(
+            medium=AccessRecord.Medium.RFID,
+            result=AccessRecord.Result.ALLOWED,
+            description="Acceso permitido filtros",
+            uid_received="UID-FILTRO-1",
+            person=self.person,
+            access_point=self.access_point,
+        )
+
+        self.record_denied = AccessRecord.objects.create(
+            medium=AccessRecord.Medium.APP,
+            result=AccessRecord.Result.DENIED,
+            description="Acceso denegado filtros",
+            person=self.person,
+            access_point=self.access_point,
+        )
+
+        self.record_other_terrain = AccessRecord.objects.create(
+            medium=AccessRecord.Medium.QR,
+            result=AccessRecord.Result.ALLOWED,
+            description="Acceso QR otro terreno",
+            access_point=self.other_access_point,
+        )
+
+        self.url = reverse("access-record-list")
+
+    def get_ids(self, params):
+        response = self.client.get(self.url, params)
+
+        self.assertEqual(response.status_code, 200)
+
+        return {
+            item["id_access_record"]
+            for item in response.data["results"]
+        }
+
+    def test_filter_by_person(self):
+        ids = self.get_ids({"person": self.person.pk})
+
+        self.assertIn(self.record_allowed.pk, ids)
+        self.assertIn(self.record_denied.pk, ids)
+        self.assertNotIn(self.record_other_terrain.pk, ids)
+
+    def test_filter_by_terrain(self):
+        ids = self.get_ids({"terrain": self.terrain.pk})
+
+        self.assertIn(self.record_allowed.pk, ids)
+        self.assertIn(self.record_denied.pk, ids)
+        self.assertNotIn(self.record_other_terrain.pk, ids)
+
+    def test_filter_by_access_point(self):
+        ids = self.get_ids({
+            "access_point": self.access_point.pk,
+        })
+
+        self.assertIn(self.record_allowed.pk, ids)
+        self.assertIn(self.record_denied.pk, ids)
+        self.assertNotIn(self.record_other_terrain.pk, ids)
+
+    def test_filter_by_result(self):
+        ids = self.get_ids({
+            "result": AccessRecord.Result.DENIED,
+        })
+
+        self.assertIn(self.record_denied.pk, ids)
+        self.assertNotIn(self.record_allowed.pk, ids)
+        self.assertNotIn(self.record_other_terrain.pk, ids)
+
+    def test_filter_by_medium(self):
+        ids = self.get_ids({
+            "medium": AccessRecord.Medium.RFID,
+        })
+
+        self.assertIn(self.record_allowed.pk, ids)
+        self.assertNotIn(self.record_denied.pk, ids)
+        self.assertNotIn(self.record_other_terrain.pk, ids)
+
+    def test_invalid_date_range_returns_400(self):
+        response = self.client.get(
+            self.url,
+            {
+                "date_from": "2026-12-20",
+                "date_to": "2026-12-10",
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_invalid_result_filter_returns_400(self):
+        response = self.client.get(
+            self.url,
+            {"result": "RESULTADO_INVALIDO"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+#pruebas de canje QR desde el endpoint
+class InvitationAPIEdgeCaseTests(InvitationAPITests):
+    """Pruebas adicionales de los casos límite del canje QR por API."""
+
+    def redeem_public(self, code, access_point=None):
+        self.client.force_authenticate(user=None)
+
+        return self.client.post(
+            self.redeem_url,
+            {
+                "codigo_qr": code,
+                "acceso": (
+                    access_point or self.access_point
+                ).pk,
+            },
+            format="json",
+        )
+
+    def test_qr_cannot_be_reused_through_public_endpoint(self):
+        data = self.create_invitation_through_api()
+
+        first = self.redeem_public(data["codigo_qr"])
+        second = self.redeem_public(data["codigo_qr"])
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(first.data["resultado"], "permitido")
+
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(second.data["resultado"], "denegado")
+
+        invitation = Invitation.objects.get(
+            code=data["codigo_qr"]
+        )
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.USED,
+        )
+
+        self.assertEqual(
+            AccessRecord.objects.filter(
+                invitation=invitation,
+                medium=AccessRecord.Medium.QR,
+            ).count(),
+            2,
+        )
+
+    def test_expired_qr_is_denied_through_public_endpoint(self):
+        data = self.create_invitation_through_api()
+
+        invitation = Invitation.objects.get(
+            code=data["codigo_qr"]
+        )
+
+        invitation.expires_at = timezone.now() - timedelta(minutes=1)
+        invitation.save(update_fields=["expires_at"])
+
+        response = self.redeem_public(data["codigo_qr"])
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        invitation.refresh_from_db()
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.EXPIRED,
+        )
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.medium, AccessRecord.Medium.QR)
+
+    def test_revoked_qr_is_denied_through_public_endpoint(self):
+        data = self.create_invitation_through_api()
+
+        invitation = Invitation.objects.get(
+            code=data["codigo_qr"]
+        )
+
+        revoke_invitation(
+            user=self.user,
+            invitation=invitation,
+        )
+
+        response = self.redeem_public(data["codigo_qr"])
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        invitation.refresh_from_db()
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.REVOKED,
+        )
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.medium, AccessRecord.Medium.QR)
+
+    def test_public_qr_rejects_missing_data(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.redeem_url,
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
