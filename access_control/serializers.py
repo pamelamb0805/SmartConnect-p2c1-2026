@@ -4,6 +4,7 @@ from rest_framework import serializers
 from .models import Role, PersonRole, Credential, AccessRecord
 
 
+
 class RoleSerializer(serializers.ModelSerializer):
     scope_display = serializers.CharField(
         source="get_scope_display",
@@ -24,6 +25,8 @@ class RoleSerializer(serializers.ModelSerializer):
             "scope_display",
             "status",
             "status_display",
+            "can_manage_invitations",
+            "can_manage_assignments",
         ]
 
 
@@ -63,14 +66,34 @@ class PersonRoleSerializer(serializers.ModelSerializer):
     def get_dwelling_name(self, obj):
         return str(obj.dwelling) if obj.dwelling_id else None
 
+
     def validate(self, attrs):
         instance = self.instance
 
-        role = attrs.get("role", instance.role if instance else None)
-        terrain = attrs.get("terrain", instance.terrain if instance else None)
-        dwelling = attrs.get("dwelling", instance.dwelling if instance else None)
-        start_date = attrs.get("start_date", instance.start_date if instance else None)
-        end_date = attrs.get("end_date", instance.end_date if instance else None)
+        person = attrs.get(
+            "person",
+            instance.person if instance else None,
+        )
+        role = attrs.get(
+            "role",
+            instance.role if instance else None,
+        )
+        terrain = attrs.get(
+            "terrain",
+            instance.terrain if instance else None,
+        )
+        dwelling = attrs.get(
+            "dwelling",
+            instance.dwelling if instance else None,
+        )
+        start_date = attrs.get(
+            "start_date",
+            instance.start_date if instance else None,
+        )
+        end_date = attrs.get(
+            "end_date",
+            instance.end_date if instance else None,
+        )
 
         if role:
             if role.scope == Role.Scope.TERRAIN:
@@ -99,7 +122,30 @@ class PersonRoleSerializer(serializers.ModelSerializer):
                 )
             })
 
+        # Impedir asignaciones duplicadas.
+        if person and role:
+            duplicada = PersonRole.objects.filter(
+                person=person,
+                role=role,
+                terrain=terrain,
+                dwelling=dwelling,
+            )
+
+            if instance:
+                duplicada = duplicada.exclude(
+                    pk=instance.pk
+                )
+
+            if duplicada.exists():
+                raise serializers.ValidationError({
+                    "person": (
+                        "Esta persona ya tiene registrada "
+                        "esa asignación."
+                    )
+                })
+
         return attrs
+
 
     def create(self, validated_data):
         instance = PersonRole(**validated_data)
@@ -137,6 +183,7 @@ class CredentialSerializer(serializers.ModelSerializer):
         return str(obj.person) if obj.person_id else None
 
 
+
 class AccessRecordSerializer(serializers.ModelSerializer):
     access_point_name = serializers.CharField(
         source="access_point.name",
@@ -146,6 +193,7 @@ class AccessRecordSerializer(serializers.ModelSerializer):
         source="credential.uid_rfid",
         read_only=True,
     )
+    person = serializers.PrimaryKeyRelatedField(read_only=True)
     person_name = serializers.SerializerMethodField()
     medium_display = serializers.CharField(
         source="get_medium_display",
@@ -171,13 +219,18 @@ class AccessRecordSerializer(serializers.ModelSerializer):
             "access_point_name",
             "credential",
             "credential_uid",
+            "person",
             "person_name",
         ]
-        read_only_fields = ["date_time"]
+        read_only_fields = ["date_time", "person"]
 
     def get_person_name(self, obj):
+        if obj.person_id:
+            return str(obj.person)
+
         if obj.credential_id:
             return str(obj.credential.person)
+
         return None
 
     def validate(self, attrs):
@@ -193,7 +246,10 @@ class AccessRecordSerializer(serializers.ModelSerializer):
         if credential and uid_received:
             if credential.uid_rfid != uid_received:
                 raise serializers.ValidationError({
-                    "uid_received": "El UID recibido no coincide con la credencial seleccionada."
+                    "uid_received": (
+                        "El UID recibido no coincide con "
+                        "la credencial seleccionada."
+                    )
                 })
 
         return attrs
@@ -219,6 +275,8 @@ class AccessRequestSerializer(serializers.Serializer):
         ],
     )
 
+class MobileAccessRequestSerializer(serializers.Serializer):
+    acceso = serializers.IntegerField(min_value=1)
 
 class AccessRecordFilterSerializer(serializers.Serializer):
     person = serializers.IntegerField(
@@ -269,3 +327,11 @@ class AccessRecordFilterSerializer(serializers.Serializer):
             })
 
         return attrs
+
+#Acceso RFID serializer
+class RFIDDeviceAccessRequestSerializer(serializers.Serializer):
+    uid_rfid = serializers.CharField(
+        max_length=100,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
