@@ -18,7 +18,9 @@ from .models import (
     Credential,
     AccessRecord,
     Invitation,
+    InvitationSettings,
     InvitationDurationChange,
+    RFIDReader,
 )
 from .invitation_services import (
     create_invitation,
@@ -28,6 +30,9 @@ from .invitation_services import (
     revoke_invitation,
 )
 from rest_framework.exceptions import PermissionDenied, ValidationError
+import hashlib
+
+from .models import RFIDReader
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
@@ -991,3 +996,233 @@ class InvitationPermissionAndDurationTests(TestCase):
             invitation.status,
             Invitation.Status.EXPIRED,
         )
+
+
+class MobileAndRFIDEndpointTests(TestCase):
+    """Pruebas de integración de acceso móvil y lector RFID."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user_allowed = User.objects.create_user(
+            username="usuario_acceso_ok",
+            email="acceso.ok@test.cl",
+            password="TestPassword123!",
+        )
+        self.person_allowed = Person.objects.create(
+            user=self.user_allowed,
+            rut="44444444-4",
+            first_name="Persona",
+            last_name="Autorizada",
+            email="acceso.ok@test.cl",
+        )
+
+        self.user_denied = User.objects.create_user(
+            username="usuario_acceso_denegado",
+            email="acceso.denegado@test.cl",
+            password="TestPassword123!",
+        )
+        self.person_denied = Person.objects.create(
+            user=self.user_denied,
+            rut="33333333-3",
+            first_name="Persona",
+            last_name="NoAutorizada",
+            email="acceso.denegado@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno pruebas medios",
+            address="Dirección pruebas medios",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso pruebas medios",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        role = Role.objects.create(
+            name="Rol acceso medios autorizado",
+            description="Permite ingresar al terreno",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+        )
+
+        PersonRole.objects.create(
+            person=self.person_allowed,
+            role=role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+        self.credential_allowed = Credential.objects.create(
+            uid_rfid="UID-MEDIOS-OK",
+            status=Credential.Status.ACTIVE,
+            person=self.person_allowed,
+        )
+
+        self.credential_blocked = Credential.objects.create(
+            uid_rfid="UID-MEDIOS-BLOQUEADO",
+            status=Credential.Status.BLOCKED,
+            person=self.person_allowed,
+        )
+
+        self.credential_without_permission = Credential.objects.create(
+            uid_rfid="UID-MEDIOS-SIN-PERMISO",
+            status=Credential.Status.ACTIVE,
+            person=self.person_denied,
+        )
+
+        self.device_key = "clave-secreta-lector-pruebas"
+
+        self.reader = RFIDReader.objects.create(
+            name="Lector pruebas medios",
+            access_point=self.access_point,
+            key_hash=hashlib.sha256(
+                self.device_key.encode("utf-8")
+            ).hexdigest(),
+            status=RFIDReader.Status.ACTIVE,
+        )
+
+        self.mobile_url = reverse("mobile-access")
+        self.rfid_url = reverse("rfid-device-access")
+
+    def test_mobile_access_allowed_with_jwt(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user_allowed)
+
+        response = client.post(
+            self.mobile_url,
+            {"acceso": self.access_point.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "permitido")
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.medium, AccessRecord.Medium.APP)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+        self.assertEqual(record.person_id, self.person_allowed.pk)
+        self.assertEqual(record.access_point_id, self.access_point.pk)
+
+    def test_mobile_access_denied_without_assignment(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user_denied)
+
+        response = client.post(
+            self.mobile_url,
+            {"acceso": self.access_point.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.medium, AccessRecord.Medium.APP)
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.person_id, self.person_denied.pk)
+
+    def test_rfid_device_access_allowed_with_valid_device_key(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-OK"},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "permitido")
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.medium, AccessRecord.Medium.RFID)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+        self.assertEqual(record.person_id, self.person_allowed.pk)
+        self.assertEqual(
+            record.credential_id,
+            self.credential_allowed.pk,
+        )
+        self.assertEqual(record.access_point_id, self.access_point.pk)
+
+    def test_rfid_device_access_denied_for_blocked_credential(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-BLOQUEADO"},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.medium, AccessRecord.Medium.RFID)
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.person_id, self.person_allowed.pk)
+
+    def test_rfid_device_access_denied_without_permission(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-SIN-PERMISO"},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.person_id, self.person_denied.pk)
+
+    def test_rfid_device_access_requires_device_key(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-OK"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_rfid_device_access_rejects_invalid_device_key(self):
+        client = APIClient()
+
+        response = client.post(
+            self.rfid_url,
+            {"uid_rfid": "UID-MEDIOS-OK"},
+            format="json",
+            HTTP_X_DEVICE_KEY="clave-incorrecta",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
