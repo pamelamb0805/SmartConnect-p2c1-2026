@@ -10,8 +10,23 @@ from rest_framework.test import APIClient
 from people.models import Person
 from infrastructure.models import Terrain, AccessPoint, Dwelling
 
-from .models import Role, PersonRole, Credential, AccessRecord
 from .services import evaluate_and_register_access
+
+from .models import (
+    Role,
+    PersonRole,
+    Credential,
+    AccessRecord,
+    Invitation,
+    InvitationDurationChange,
+)
+from .invitation_services import (
+    create_invitation,
+    redeem_invitation,
+    change_default_duration,
+    change_invitation_duration,
+    revoke_invitation,
+)
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
@@ -379,3 +394,228 @@ class AccessRecordPaginationOrderingTests(TestCase):
         self.assertTrue(
             ids_primera.isdisjoint(ids_segunda)
         )
+
+
+class InvitationBusinessTests(TestCase):
+    """Pruebas de reglas de negocio de invitaciones QR."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="admin_invitaciones_test",
+            email="admin.invitaciones@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="88888888-8",
+            first_name="Admin",
+            last_name="Invitaciones",
+            email="admin.invitaciones@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno invitaciones",
+            address="Dirección de prueba",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso principal QR",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.second_access_point = AccessPoint.objects.create(
+            name="Acceso peatonal QR",
+            point_type="ENTRADA",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.role = Role.objects.create(
+            name="Administrador invitaciones test",
+            description="Rol para pruebas QR",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+            can_manage_invitations=True,
+        )
+
+        PersonRole.objects.create(
+            person=self.person,
+            role=self.role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+    def create_test_invitation(self):
+        return create_invitation(
+            user=self.user,
+            guest_name="Invitado de prueba",
+            access_point=self.access_point,
+        )
+
+    def test_invitation_uses_default_30_minutes(self):
+        invitation = self.create_test_invitation()
+
+        self.assertEqual(invitation.duration_minutes, 30)
+        self.assertEqual(invitation.status, Invitation.Status.ACTIVE)
+
+        self.assertAlmostEqual(
+            (invitation.expires_at - invitation.issued_at).total_seconds(),
+            30 * 60,
+            delta=2,
+        )
+
+    def test_valid_qr_is_allowed_and_registered(self):
+        invitation = self.create_test_invitation()
+
+        result = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        self.assertTrue(result["allowed"])
+        self.assertEqual(
+            invitation.__class__.objects.get(
+                pk=invitation.pk
+            ).status,
+            Invitation.Status.USED,
+        )
+
+        record = result["record"]
+
+        self.assertEqual(record.medium, AccessRecord.Medium.QR)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+        self.assertIsNone(record.person)
+        self.assertEqual(record.invitation_id, invitation.pk)
+        self.assertEqual(record.invited_guest_name, invitation.guest_name)
+        self.assertEqual(record.invitation_requested_by_id, self.person.pk)
+
+    def test_used_qr_cannot_be_reused(self):
+        invitation = self.create_test_invitation()
+
+        first = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        second = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        self.assertTrue(first["allowed"])
+        self.assertFalse(second["allowed"])
+        self.assertIn("utilizada", second["reason"].lower())
+        self.assertEqual(AccessRecord.objects.count(), 2)
+
+    def test_wrong_access_does_not_consume_invitation(self):
+        invitation = self.create_test_invitation()
+
+        denied = redeem_invitation(
+            code=invitation.code,
+            access_point=self.second_access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertFalse(denied["allowed"])
+        self.assertEqual(invitation.status, Invitation.Status.ACTIVE)
+
+        allowed = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        self.assertTrue(allowed["allowed"])
+
+    def test_expired_invitation_is_denied(self):
+        invitation = self.create_test_invitation()
+        invitation.expires_at = timezone.now() - timedelta(minutes=1)
+        invitation.save(update_fields=["expires_at"])
+
+        result = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertFalse(result["allowed"])
+        self.assertEqual(invitation.status, Invitation.Status.EXPIRED)
+        self.assertEqual(result["record"].result, AccessRecord.Result.DENIED)
+
+    def test_revoked_invitation_is_denied(self):
+        invitation = self.create_test_invitation()
+
+        revoke_invitation(
+            user=self.user,
+            invitation=invitation,
+        )
+
+        result = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertFalse(result["allowed"])
+        self.assertEqual(invitation.status, Invitation.Status.REVOKED)
+        self.assertEqual(result["record"].result, AccessRecord.Result.DENIED)
+
+    def test_default_duration_change_is_audited(self):
+        settings = change_default_duration(
+            user=self.user,
+            terrain=self.terrain,
+            new_duration=60,
+        )
+
+        self.assertEqual(settings.default_duration_minutes, 60)
+        self.assertEqual(settings.updated_by_id, self.user.pk)
+
+        change = InvitationDurationChange.objects.get(
+            change_type=InvitationDurationChange.ChangeType.DEFAULT,
+        )
+
+        self.assertEqual(change.changed_by_id, self.user.pk)
+        self.assertEqual(change.previous_duration_minutes, 30)
+        self.assertEqual(change.new_duration_minutes, 60)
+
+        new_invitation = self.create_test_invitation()
+        self.assertEqual(new_invitation.duration_minutes, 60)
+
+    def test_individual_duration_change_is_audited(self):
+        invitation = self.create_test_invitation()
+        original_issued_at = invitation.issued_at
+
+        changed = change_invitation_duration(
+            user=self.user,
+            invitation=invitation,
+            new_duration=45,
+        )
+
+        self.assertEqual(changed.duration_minutes, 45)
+        self.assertEqual(changed.issued_at, original_issued_at)
+
+        self.assertAlmostEqual(
+            (changed.expires_at - original_issued_at).total_seconds(),
+            45 * 60,
+            delta=2,
+        )
+
+        change = InvitationDurationChange.objects.get(
+            invitation=invitation,
+            change_type=InvitationDurationChange.ChangeType.INVITATION,
+        )
+
+        self.assertEqual(change.changed_by_id, self.user.pk)
+        self.assertEqual(change.previous_duration_minutes, 30)
+        self.assertEqual(change.new_duration_minutes, 45)
