@@ -10,3 +10,6 @@ PyMySQL==1.2.4
 qrcode==8.2
 sqlparse==0.6.1
 tzdata==2026.6
+python-dotenv
+gunicorn
+python-dotenv
