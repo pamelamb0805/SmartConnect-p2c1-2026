@@ -1,15 +1,17 @@
-
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
+
+from rest_framework.test import APIClient
 
 from people.models import Person
 from infrastructure.models import Terrain, AccessPoint, Dwelling
 
 from .models import Role, PersonRole, Credential, AccessRecord
 from .services import evaluate_and_register_access
-
 
 class AccessControlServiceTests(TestCase):
     """Pruebas del servicio que evalúa y registra intentos de acceso."""
