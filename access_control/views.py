@@ -23,11 +23,14 @@ from .serializers import (
 
 )
 from .pagination import AccessRecordPagination
+
 from .permissions import (
     get_person_for_user,
     get_active_assignments,
     user_can_access_terrain,
+    get_assignable_terrain_ids,
 )
+
 from .services import evaluate_and_register_access, evaluate_mobile_access,evaluate_rfid_device_access
 from datetime import datetime, time, timedelta
 
@@ -207,45 +210,94 @@ class RoleViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
+
+
 class PersonRoleViewSet(viewsets.ModelViewSet):
     queryset = PersonRole.objects.select_related(
         "person",
         "role",
         "terrain",
         "dwelling",
+        "dwelling__terrain",
     ).all()
 
     serializer_class = PersonRoleSerializer
-    permission_classes = [IsAuthenticated, IsOwnerOrSuperuser]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        user = self.request.user
 
-        if self.request.user.is_superuser:
+        if user.is_superuser:
             return queryset
 
-        person = get_person_for_user(self.request.user)
+        person = get_person_for_user(user)
 
         if person is None:
             return queryset.none()
 
-        if self.action == "list":
-            return queryset.filter(person=person)
+        terrain_ids = get_assignable_terrain_ids(user)
 
-        # Para detalle se conserva el queryset completo:
-        # el permiso de objeto responde 403 si no es propio.
-        return queryset
+        return queryset.filter(
+            Q(person_id=person.pk)
+            | Q(terrain_id__in=terrain_ids)
+            | Q(dwelling__terrain_id__in=terrain_ids)
+        ).distinct()
+
+    def _check_assignment_authority(self, person_role):
+        user = self.request.user
+
+        if user.is_superuser:
+            return
+
+        terrain_id = None
+
+        if person_role.role.scope == Role.Scope.TERRAIN:
+            terrain_id = person_role.terrain_id
+
+        elif person_role.role.scope == Role.Scope.DWELLING:
+            if person_role.dwelling_id:
+                terrain_id = person_role.dwelling.terrain_id
+
+        if not terrain_id:
+            raise PermissionDenied(
+                "La asignación debe estar asociada a un terreno válido."
+            )
+
+        if terrain_id not in get_assignable_terrain_ids(user):
+            raise PermissionDenied(
+                "No tienes autorización para gestionar asignaciones "
+                "en este terreno."
+            )
 
     def perform_create(self, serializer):
-        require_superuser(self.request.user)
+        candidate = PersonRole(**serializer.validated_data)
+        self._check_assignment_authority(candidate)
         serializer.save()
 
     def perform_update(self, serializer):
-        require_superuser(self.request.user)
+        candidate = PersonRole(
+            **{
+                **{
+                    field: getattr(serializer.instance, field)
+                    for field in (
+                        "person",
+                        "role",
+                        "start_date",
+                        "end_date",
+                        "status",
+                        "terrain",
+                        "dwelling",
+                    )
+                },
+                **serializer.validated_data,
+            }
+        )
+        self._check_assignment_authority(candidate)
         serializer.save()
 
     def perform_destroy(self, instance):
-        require_superuser(self.request.user)
+        self._check_assignment_authority(instance)
         instance.delete()
 
 

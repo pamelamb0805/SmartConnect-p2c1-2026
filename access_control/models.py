@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.conf import settings
 from django.utils import timezone
 
+
 class Role(models.Model):
     class Scope(models.TextChoices):
         TERRAIN = "TERRENO", "Terreno"
@@ -13,12 +14,6 @@ class Role(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "ACTIVO", "Activo"
         INACTIVE = "INACTIVO", "Inactivo"
-    #Agregar permiso a class Role
-    can_manage_invitations = models.BooleanField(
-        default=False,
-        db_column="puede_gestionar_invitaciones",
-        verbose_name="Puede gestionar invitaciones",
-    )
 
     id_role = models.AutoField(
         primary_key=True,
@@ -48,6 +43,16 @@ class Role(models.Model):
         choices=Status.choices,
         default=Status.ACTIVE,
         verbose_name="Estado",
+    )
+    can_manage_invitations = models.BooleanField(
+        default=False,
+        db_column="puede_gestionar_invitaciones",
+        verbose_name="Puede gestionar invitaciones",
+    )
+    can_manage_assignments = models.BooleanField(
+        default=False,
+        db_column="puede_gestionar_asignaciones",
+        verbose_name="Puede gestionar asignaciones",
     )
 
     class Meta:

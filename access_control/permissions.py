@@ -161,3 +161,20 @@ class HasScopedAccess(BasePermission):
             )
 
         return False
+
+
+def get_assignable_terrain_ids(user):
+    """
+    Devuelve los terrenos donde el usuario tiene una asignación
+    vigente con permiso para gestionar otras asignaciones.
+    """
+    return (
+        get_active_assignments(user)
+        .filter(
+            role__can_manage_assignments=True,
+            role__scope=Role.Scope.TERRAIN,
+            terrain__isnull=False,
+        )
+        .values_list("terrain_id", flat=True)
+        .distinct()
+    )

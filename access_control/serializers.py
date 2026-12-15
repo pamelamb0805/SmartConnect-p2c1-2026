@@ -4,6 +4,7 @@ from rest_framework import serializers
 from .models import Role, PersonRole, Credential, AccessRecord
 
 
+
 class RoleSerializer(serializers.ModelSerializer):
     scope_display = serializers.CharField(
         source="get_scope_display",
@@ -25,6 +26,7 @@ class RoleSerializer(serializers.ModelSerializer):
             "status",
             "status_display",
             "can_manage_invitations",
+            "can_manage_assignments",
         ]
 
 
