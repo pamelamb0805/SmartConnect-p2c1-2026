@@ -619,3 +619,189 @@ class InvitationBusinessTests(TestCase):
         self.assertEqual(change.changed_by_id, self.user.pk)
         self.assertEqual(change.previous_duration_minutes, 30)
         self.assertEqual(change.new_duration_minutes, 45)
+
+
+class InvitationAPITests(TestCase):
+    """Pruebas de integración de los endpoints de invitaciones QR."""
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="admin_qr_api",
+            email="admin.qr.api@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="99999999-9",
+            first_name="Admin",
+            last_name="QR API",
+            email="admin.qr.api@test.cl",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno QR API",
+            address="Dirección QR API",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso QR API",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.other_access_point = AccessPoint.objects.create(
+            name="Otro acceso QR API",
+            point_type="ENTRADA",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        role = Role.objects.create(
+            name="Administrador QR API",
+            description="Permisos para pruebas de API QR",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+            can_manage_invitations=True,
+        )
+
+        PersonRole.objects.create(
+            person=self.person,
+            role=role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            end_date=None,
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+            dwelling=None,
+        )
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+        self.create_url = reverse("invitation-list-create")
+        self.redeem_url = reverse("invitation-redeem-public")
+
+    def create_invitation_through_api(self):
+        response = self.client.post(
+            self.create_url,
+            {
+                "nombre_invitado": "Invitado API",
+                "acceso": self.access_point.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        return response.data
+
+    def test_authenticated_user_can_create_invitation(self):
+        data = self.create_invitation_through_api()
+
+        self.assertIn("codigo_qr", data)
+        self.assertIn("link_qr", data)
+        self.assertEqual(data["nombre_invitado"], "Invitado API")
+        self.assertEqual(data["duracion_minutos"], 30)
+
+    def test_public_qr_redemption_does_not_require_jwt(self):
+        data = self.create_invitation_through_api()
+
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.redeem_url,
+            {
+                "codigo_qr": data["codigo_qr"],
+                "acceso": self.access_point.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "permitido")
+        self.assertIn("persona", response.data)
+        self.assertEqual(
+            response.data["persona"]["nombre"],
+            "Invitado API",
+        )
+
+        self.assertEqual(
+            AccessRecord.objects.filter(
+                medium=AccessRecord.Medium.QR,
+                result=AccessRecord.Result.ALLOWED,
+            ).count(),
+            1,
+        )
+
+    def test_unknown_qr_is_denied_and_registered_without_personal_data(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.redeem_url,
+            {
+                "codigo_qr": "CODIGO-QR-INEXISTENTE",
+                "acceso": self.access_point.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+        self.assertNotIn("persona", response.data)
+
+        record = AccessRecord.objects.get(
+            pk=response.data["intento_id"]
+        )
+
+        self.assertEqual(record.medium, AccessRecord.Medium.QR)
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertIsNone(record.person)
+        self.assertIsNone(record.invitation)
+
+    def test_wrong_access_is_denied_without_consuming_qr(self):
+        data = self.create_invitation_through_api()
+
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.redeem_url,
+            {
+                "codigo_qr": data["codigo_qr"],
+                "acceso": self.other_access_point.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+        self.assertNotIn("persona", response.data)
+
+        invitation = Invitation.objects.get(
+            code=data["codigo_qr"]
+        )
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.ACTIVE,
+        )
+
+    def test_qr_image_endpoint_returns_png(self):
+        data = self.create_invitation_through_api()
+
+        invitation = Invitation.objects.get(
+            code=data["codigo_qr"]
+        )
+
+        url = reverse(
+            "invitation-qr",
+            kwargs={"pk": invitation.pk},
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertTrue(response.content)
