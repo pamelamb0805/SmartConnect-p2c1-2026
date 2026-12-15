@@ -16,9 +16,17 @@ from .models import (
     PersonRole,
     Credential,
     AccessRecord,
+    Invitation,
+    InvitationDurationChange,
 )
 from .permissions import user_can_access_dwelling
 
+from .invitation_services import (
+    create_invitation,
+    redeem_invitation,
+    change_invitation_duration,
+    revoke_invitation,
+)
 
 class AccessControlTests(TestCase):
 
@@ -638,4 +646,285 @@ class RFIDIntegrityTests(TestCase):
         self.assertEqual(
             record.uid_received,
             self.credential.uid_rfid,
+        )
+
+
+#Test Invitacion
+
+class InvitationBusinessTests(TestCase):
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_superuser(
+            username="admin_invitaciones_test",
+            email="admin.invitaciones@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="66666666-6",
+            first_name="Administrador",
+            last_name="Invitaciones",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno invitaciones",
+            address="Dirección invitaciones",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso invitaciones",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.other_terrain = Terrain.objects.create(
+            name="Terreno alternativo",
+            address="Otra dirección",
+            status="ACTIVO",
+        )
+
+        self.other_access_point = AccessPoint.objects.create(
+            name="Otro acceso",
+            point_type="PUERTA",
+            status="ACTIVO",
+            terrain=self.other_terrain,
+        )
+
+    def crear_invitacion(self):
+        return create_invitation(
+            user=self.user,
+            guest_name="Invitado de prueba",
+            access_point=self.access_point,
+        )
+
+    def test_creacion_usa_duracion_predeterminada_de_30_minutos(self):
+        invitation = self.crear_invitacion()
+
+        self.assertEqual(
+            invitation.duration_minutes,
+            30,
+        )
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.ACTIVE,
+        )
+
+        self.assertEqual(
+            invitation.requested_by,
+            self.person,
+        )
+
+        diferencia = invitation.expires_at - invitation.issued_at
+
+        self.assertEqual(
+            diferencia.total_seconds(),
+            30 * 60,
+        )
+
+        self.assertTrue(invitation.code)
+        self.assertGreaterEqual(len(invitation.code), 32)
+
+    def test_canje_qr_autoriza_y_registra_el_intento(self):
+        invitation = self.crear_invitacion()
+
+        evaluation = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertTrue(evaluation["allowed"])
+
+        self.assertEqual(
+            evaluation["record"].medium,
+            AccessRecord.Medium.QR,
+        )
+
+        self.assertEqual(
+            evaluation["record"].result,
+            AccessRecord.Result.ALLOWED,
+        )
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.USED,
+        )
+
+        self.assertIsNotNone(invitation.used_at)
+
+    def test_reutilizar_codigo_qr_deniega_el_segundo_intento(self):
+        invitation = self.crear_invitacion()
+
+        primer_intento = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        segundo_intento = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        self.assertTrue(primer_intento["allowed"])
+        self.assertFalse(segundo_intento["allowed"])
+
+        self.assertEqual(
+            segundo_intento["record"].result,
+            AccessRecord.Result.DENIED,
+        )
+
+        self.assertIn(
+            "utilizada",
+            segundo_intento["reason"].lower(),
+        )
+
+    def test_acceso_equivocado_deniega_sin_consumir_invitacion(self):
+        invitation = self.crear_invitacion()
+
+        evaluation = redeem_invitation(
+            code=invitation.code,
+            access_point=self.other_access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertFalse(evaluation["allowed"])
+
+        self.assertEqual(
+            evaluation["record"].result,
+            AccessRecord.Result.DENIED,
+        )
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.ACTIVE,
+        )
+
+        # El acceso autorizado todavía puede utilizar el código.
+        valid_evaluation = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        self.assertTrue(valid_evaluation["allowed"])
+
+    def test_invitacion_vencida_se_deniega_y_se_registra(self):
+        invitation = self.crear_invitacion()
+
+        invitation.expires_at = (
+            timezone.now() - timedelta(minutes=1)
+        )
+        invitation.save(update_fields=["expires_at"])
+
+        evaluation = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        invitation.refresh_from_db()
+
+        self.assertFalse(evaluation["allowed"])
+
+        self.assertEqual(
+            invitation.status,
+            Invitation.Status.EXPIRED,
+        )
+
+        self.assertEqual(
+            evaluation["record"].result,
+            AccessRecord.Result.DENIED,
+        )
+
+    def test_invitacion_revocada_se_deniega(self):
+        invitation = self.crear_invitacion()
+
+        revoked = revoke_invitation(
+            user=self.user,
+            invitation=invitation,
+        )
+
+        evaluation = redeem_invitation(
+            code=invitation.code,
+            access_point=self.access_point,
+        )
+
+        revoked.refresh_from_db()
+
+        self.assertEqual(
+            revoked.status,
+            Invitation.Status.REVOKED,
+        )
+
+        self.assertFalse(evaluation["allowed"])
+
+        self.assertEqual(
+            evaluation["record"].result,
+            AccessRecord.Result.DENIED,
+        )
+
+    def test_codigo_desconocido_registra_intento_denegado(self):
+        evaluation = redeem_invitation(
+            code="CODIGO-QR-INEXISTENTE",
+            access_point=self.access_point,
+        )
+
+        self.assertFalse(evaluation["allowed"])
+
+        self.assertEqual(
+            evaluation["record"].result,
+            AccessRecord.Result.DENIED,
+        )
+
+        self.assertEqual(
+            evaluation["record"].medium,
+            AccessRecord.Medium.QR,
+        )
+
+        self.assertIsNone(
+            evaluation["record"].invitation,
+        )
+
+    def test_cambio_de_duracion_registra_auditoria(self):
+        invitation = self.crear_invitacion()
+
+        updated = change_invitation_duration(
+            user=self.user,
+            invitation=invitation,
+            new_duration=60,
+        )
+
+        self.assertEqual(
+            updated.duration_minutes,
+            60,
+        )
+
+        self.assertEqual(
+            updated.expires_at,
+            updated.issued_at + timedelta(minutes=60),
+        )
+
+        audit = InvitationDurationChange.objects.get(
+            invitation=updated,
+        )
+
+        self.assertEqual(
+            audit.previous_duration_minutes,
+            30,
+        )
+
+        self.assertEqual(
+            audit.new_duration_minutes,
+            60,
+        )
+
+        self.assertEqual(
+            audit.changed_by,
+            self.user,
         )
