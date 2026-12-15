@@ -928,3 +928,207 @@ class InvitationBusinessTests(TestCase):
             audit.changed_by,
             self.user,
         )
+
+#yrsy medio movil
+
+class MobileAccessBusinessTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username="usuario_movil_test",
+            email="usuario.movil@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+        self.person = Person.objects.create(
+            user=self.user,
+            rut="88888888-8",
+            first_name="Usuario",
+            last_name="Movil",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno movil",
+            address="Direccion movil",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso movil",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.role = Role.objects.create(
+            name="Rol movil",
+            description="Autorizacion para pruebas moviles",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+        )
+
+        self.assignment = PersonRole.objects.create(
+            person=self.person,
+            role=self.role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+        )
+
+        self.url = reverse("mobile-access")
+
+    def test_usuario_con_jwt_y_permiso_puede_ingresar(self):
+        response = self.client.post(
+            self.url,
+            {"acceso": self.access_point.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "permitido")
+
+        record = AccessRecord.objects.get()
+
+        self.assertEqual(record.medium, AccessRecord.Medium.APP)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+        self.assertEqual(record.person, self.person)
+        self.assertEqual(record.uid_received, "")
+
+    def test_usuario_con_jwt_sin_permiso_es_rechazado(self):
+        self.assignment.delete()
+
+        response = self.client.post(
+            self.url,
+            {"acceso": self.access_point.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        record = AccessRecord.objects.get()
+
+        self.assertEqual(record.medium, AccessRecord.Medium.APP)
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertEqual(record.person, self.person)
+        self.assertEqual(record.uid_received, "")
+
+
+class RFIDReaderAuthenticationTests(TestCase):
+    def setUp(self):
+        import hashlib
+
+        from .models import RFIDReader
+
+        self.client = APIClient()
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno lector",
+            address="Direccion lector",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Porton lector",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        self.person = Person.objects.create(
+            rut="99999999-9",
+            first_name="Persona",
+            last_name="RFID",
+        )
+
+        self.role = Role.objects.create(
+            name="Rol lector RFID",
+            description="Permiso de acceso RFID",
+            scope=Role.Scope.TERRAIN,
+            status=Role.Status.ACTIVE,
+        )
+
+        PersonRole.objects.create(
+            person=self.person,
+            role=self.role,
+            start_date=timezone.localdate() - timedelta(days=1),
+            status=PersonRole.Status.ACTIVE,
+            terrain=self.terrain,
+        )
+
+        self.credential = Credential.objects.create(
+            uid_rfid="RFID-LECTOR-TEST",
+            status=Credential.Status.ACTIVE,
+            person=self.person,
+        )
+
+        self.device_key = "clave-lector-segura-test"
+
+        self.reader = RFIDReader.objects.create(
+            name="Lector de prueba",
+            access_point=self.access_point,
+            key_hash=hashlib.sha256(
+                self.device_key.encode("utf-8")
+            ).hexdigest(),
+            status=RFIDReader.Status.ACTIVE,
+        )
+
+        self.url = reverse("rfid-device-access")
+
+    def test_sin_clave_del_lector_responde_401(self):
+        response = self.client.post(
+            self.url,
+            {"uid_rfid": self.credential.uid_rfid},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_clave_incorrecta_responde_401(self):
+        response = self.client.post(
+            self.url,
+            {"uid_rfid": self.credential.uid_rfid},
+            format="json",
+            HTTP_X_DEVICE_KEY="clave-incorrecta",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(AccessRecord.objects.count(), 0)
+
+    def test_lector_autenticado_y_credencial_autorizada_permite(self):
+        response = self.client.post(
+            self.url,
+            {"uid_rfid": self.credential.uid_rfid},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "permitido")
+
+        record = AccessRecord.objects.get()
+
+        self.assertEqual(record.medium, AccessRecord.Medium.RFID)
+        self.assertEqual(record.result, AccessRecord.Result.ALLOWED)
+        self.assertEqual(record.person, self.person)
+
+    def test_lector_autenticado_con_uid_desconocido_deniega(self):
+        response = self.client.post(
+            self.url,
+            {"uid_rfid": "RFID-DESCONOCIDO"},
+            format="json",
+            HTTP_X_DEVICE_KEY=self.device_key,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["resultado"], "denegado")
+
+        record = AccessRecord.objects.get()
+
+        self.assertEqual(record.result, AccessRecord.Result.DENIED)
+        self.assertIsNone(record.person)

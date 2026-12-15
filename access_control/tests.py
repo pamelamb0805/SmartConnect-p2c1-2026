@@ -233,3 +233,147 @@ class AccessControlServiceTests(TestCase):
 
         self.assertIn(AccessRecord.Result.ALLOWED, results)
         self.assertIn(AccessRecord.Result.DENIED, results)
+
+
+class AccessRecordPaginationOrderingTests(TestCase):
+    """
+    Comprueba paginación y ordenamiento del historial de accesos.
+    """
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_superuser(
+            username="admin_paginacion_test",
+            email="admin.paginacion@test.cl",
+            password="TestPassword123!",
+        )
+
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+        self.person = Person.objects.create(
+            rut="77777777-7",
+            first_name="Prueba",
+            last_name="Paginacion",
+        )
+
+        self.terrain = Terrain.objects.create(
+            name="Terreno paginacion",
+            address="Direccion paginacion",
+            status="ACTIVO",
+        )
+
+        self.access_point = AccessPoint.objects.create(
+            name="Acceso paginacion",
+            point_type="PORTON",
+            status="ACTIVO",
+            terrain=self.terrain,
+        )
+
+        # Crear 11 registros para obtener dos páginas
+        # con el tamaño predeterminado de 10.
+        for number in range(11):
+            AccessRecord.objects.create(
+                medium=AccessRecord.Medium.RFID,
+                result=(
+                    AccessRecord.Result.ALLOWED
+                    if number % 2 == 0
+                    else AccessRecord.Result.DENIED
+                ),
+                description=f"Registro de prueba {number}",
+                uid_received=f"UID-PAG-{number}",
+                person=self.person,
+                access_point=self.access_point,
+            )
+
+        self.url = reverse("access-record-list")
+
+    def test_historial_entrega_dos_paginas(self):
+        primera = self.client.get(self.url)
+        segunda = self.client.get(
+            self.url,
+            {"page": 2},
+        )
+
+        self.assertEqual(primera.status_code, 200)
+        self.assertEqual(segunda.status_code, 200)
+
+        self.assertEqual(
+            primera.data["count"],
+            11,
+        )
+        self.assertEqual(
+            len(primera.data["results"]),
+            10,
+        )
+        self.assertEqual(
+            len(segunda.data["results"]),
+            1,
+        )
+
+        self.assertIsNotNone(
+            primera.data["next"],
+        )
+        self.assertIsNone(
+            segunda.data["next"],
+        )
+
+    def test_orden_ascendente_y_descendente(self):
+        ascendente = self.client.get(
+            self.url,
+            {"ordering": "id_access_record"},
+        )
+
+        descendente = self.client.get(
+            self.url,
+            {"ordering": "-id_access_record"},
+        )
+
+        self.assertEqual(ascendente.status_code, 200)
+        self.assertEqual(descendente.status_code, 200)
+
+        ids_ascendentes = [
+            item["id_access_record"]
+            for item in ascendente.data["results"]
+        ]
+
+        ids_descendentes = [
+            item["id_access_record"]
+            for item in descendente.data["results"]
+        ]
+
+        self.assertEqual(
+            ids_ascendentes,
+            sorted(ids_ascendentes),
+        )
+
+        self.assertEqual(
+            ids_descendentes,
+            sorted(ids_descendentes, reverse=True),
+        )
+
+    def test_paginacion_no_repite_registros(self):
+        primera = self.client.get(
+            self.url,
+            {"page": 1},
+        )
+
+        segunda = self.client.get(
+            self.url,
+            {"page": 2},
+        )
+
+        ids_primera = {
+            item["id_access_record"]
+            for item in primera.data["results"]
+        }
+
+        ids_segunda = {
+            item["id_access_record"]
+            for item in segunda.data["results"]
+        }
+
+        self.assertTrue(
+            ids_primera.isdisjoint(ids_segunda)
+        )

@@ -47,6 +47,19 @@ def api_info(request):
         "version": "1.0",
     })
 
+#error 404
+
+def api_not_found(request, exception):
+    return JsonResponse(
+        {
+            "error": "Recurso no encontrado.",
+            "detalle": "La ruta solicitada no existe.",
+            "status": 404,
+        },
+        status=404,
+    )
+
+
 urlpatterns = [
     # Inicio de la API
     path("", api_home, name="api-home"),
@@ -82,4 +95,8 @@ urlpatterns = [
         TokenRefreshView.as_view(),
         name="token_refresh",
     ),
+
+    
 ]
+
+handler404 = "config.urls.api_not_found"
