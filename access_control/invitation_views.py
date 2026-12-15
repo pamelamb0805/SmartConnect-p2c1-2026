@@ -135,13 +135,9 @@ class InvitationListCreateView(APIView):
             access_point=access_point,
         )
 
-        # El QR contiene solamente el código aleatorio.
-        qr_base64 = qr_image_base64(invitation.code)
-
-        # link_qr apunta a la imagen PNG.
         link_qr = request.build_absolute_uri(
             reverse(
-                "invitation-qr",
+                "invitacion-qr",
                 kwargs={"pk": invitation.pk},
             )
         )
@@ -158,7 +154,6 @@ class InvitationListCreateView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
-
 class InvitationQRImageView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -230,13 +225,12 @@ class InvitationDetailView(APIView):
 
         data["link_qr"] = request.build_absolute_uri(
             reverse(
-                "invitation-qr",
+                "invitacion-qr",
                 kwargs={"pk": invitation.pk},
             )
         )
 
         return Response(data)
-
 
     def patch(self, request, pk):
         invitation = self.get_object(pk)

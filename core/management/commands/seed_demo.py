@@ -112,6 +112,15 @@ class Command(BaseCommand):
             self.style.SUCCESS("PUNTO_ACCESO: 100 comprobados.")
         )
 
+        # Segundo acceso para probar dos puertas en un mismo terreno.
+        AccessPoint.objects.get_or_create(
+            terrain=terrenos[2],
+            name="Punto peatonal Demo 003",
+            defaults={
+                "point_type": "ENTRADA",
+                "status": "ACTIVO",
+            },
+        )
         # =====================================================
         # 5. ROL: 100 registros
         # =====================================================
@@ -141,7 +150,16 @@ class Command(BaseCommand):
             roles.append(rol)
 
         self.stdout.write(self.style.SUCCESS("ROL: 100 comprobados."))
-
+        # Habilitar gestión de invitaciones y asignaciones
+        # para el administrador de demostración.
+        roles[2].can_manage_invitations = True
+        roles[2].can_manage_assignments = True
+        roles[2].save(
+            update_fields=[
+                "can_manage_invitations",
+                "can_manage_assignments",
+            ]
+        )
         
         # =====================================================
         # 6. PERSONA_ROL: 100 registros

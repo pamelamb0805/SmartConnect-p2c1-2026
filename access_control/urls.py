@@ -100,5 +100,32 @@ urlpatterns = [
     ),
     
 ]
+# =====================================================
+# RUTAS EN ESPAÑOL: CONTRATO EVA 4
+# =====================================================
+
+path(
+    "invitaciones/",
+    InvitationListCreateView.as_view(),
+    name="invitacion-list-create",
+),
+
+path(
+    "invitaciones/<int:pk>/",
+    InvitationDetailView.as_view(),
+    name="invitacion-detail",
+),
+
+path(
+    "invitaciones/<int:pk>/qr/",
+    InvitationQRImageView.as_view(),
+    name="invitacion-qr",
+),
+
+path(
+    "invitaciones/configuracion/duracion/",
+    DefaultInvitationDurationView.as_view(),
+    name="invitacion-duracion",
+),
 
 urlpatterns += router.urls
