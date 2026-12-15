@@ -29,103 +29,76 @@ router.register("credentials", CredentialViewSet, basename="credential")
 router.register("access-records", AccessRecordViewSet, basename="access-record")
 
 
+
 urlpatterns = [
-    path(
-        "check-access/",
-        CheckAccessView.as_view(),
-        name="check-access",
-    ),
+    path("check-access/", CheckAccessView.as_view(), name="check-access"),
 
     path(
         "intentos-acceso/",
-        AccessRecordViewSet.as_view({
-            "get": "list",
-            "post": "create",
-        }),
+        AccessRecordViewSet.as_view({"get": "list", "post": "create"}),
         name="intentos-acceso",
     ),
 
-    # Crear y listar invitaciones
+    # Invitaciones: rutas originales
     path(
         "invitations/",
         InvitationListCreateView.as_view(),
         name="invitation-list-create",
     ),
-
-    # Consultar, modificar duración y revocar
     path(
         "invitations/<int:pk>/",
         InvitationDetailView.as_view(),
         name="invitation-detail",
     ),
-
-    # Configuración de duración predeterminada
     path(
         "invitations/configuracion/duracion/",
         DefaultInvitationDurationView.as_view(),
         name="invitation-duration-settings",
     ),
-
-    # Canje público: NO requiere JWT
     path(
         "invitations/canjear/<str:code>/",
         PublicInvitationRedeemView.as_view(),
         name="invitation-redeem",
     ),
-    #Rutas QR:
-    # Imagen QR: protegida con JWT y permisos de la invitación.
     path(
         "invitations/<int:pk>/qr/",
         InvitationQRImageView.as_view(),
         name="invitation-qr",
     ),
-
-    # Canje público: no requiere JWT.
     path(
         "accesos/invitacion/",
         PublicInvitationRedeemView.as_view(),
         name="invitation-redeem-public",
     ),
 
+    # Invitaciones: rutas en español
     path(
-    "accesos/movil/",
-    MobileAccessView.as_view(),
-    name="mobile-access",
+        "invitaciones/",
+        InvitationListCreateView.as_view(),
+        name="invitacion-list-create",
+    ),
+    path(
+        "invitaciones/configuracion/duracion/",
+        DefaultInvitationDurationView.as_view(),
+        name="invitacion-duracion",
+    ),
+    path(
+        "invitaciones/<int:pk>/qr/",
+        InvitationQRImageView.as_view(),
+        name="invitacion-qr",
+    ),
+    path(
+        "invitaciones/<int:pk>/",
+        InvitationDetailView.as_view(),
+        name="invitacion-detail",
     ),
 
-    path(
-    "accesos/rfid/",
-    RFIDDeviceAccessView.as_view(),
-    name="rfid-device-access",
-    ),
-    
+    # Acceso móvil y lector RFID
+    path("accesos/movil/", MobileAccessView.as_view(), name="mobile-access"),
+    path("accesos/rfid/", RFIDDeviceAccessView.as_view(), name="rfid-device-access"),
 ]
-# =====================================================
-# RUTAS EN ESPAÑOL: CONTRATO EVA 4
-# =====================================================
 
-path(
-    "invitaciones/",
-    InvitationListCreateView.as_view(),
-    name="invitacion-list-create",
-),
+urlpatterns += router.urls
 
-path(
-    "invitaciones/<int:pk>/",
-    InvitationDetailView.as_view(),
-    name="invitacion-detail",
-),
-
-path(
-    "invitaciones/<int:pk>/qr/",
-    InvitationQRImageView.as_view(),
-    name="invitacion-qr",
-),
-
-path(
-    "invitaciones/configuracion/duracion/",
-    DefaultInvitationDurationView.as_view(),
-    name="invitacion-duracion",
-),
 
 urlpatterns += router.urls
